@@ -895,6 +895,7 @@ export default function App() {
               setIsPdfPreviewOpen(false);
               setIsTranslateOpen(true);
             }}
+            onToggleSignatureBlock={(enabled) => void handleUpdateSettings({ showSignatureBlock: enabled })}
             onClose={() => setIsPdfPreviewOpen(false)}
             uiLang={lang}
           />

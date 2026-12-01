@@ -38,7 +38,7 @@ export const DEFAULT_SETTINGS: BrandSettings = {
   logoDataUrl: '',
   accentColor: 'navy',
   defaultPreparedBy: 'Nguyen Van Phong',
-  defaultPdfLang: 'en',
+  defaultPdfLang: 'vi',
   defaultOrientation: 'portrait',
   showSummaryBar: true,
   showSignatureBlock: true,

@@ -57,7 +57,7 @@ export function buildEmailBody(mom: MOM, attendees: Attendee[], matters: Matter[
       `• Mã tài liệu: ${mom.code}`,
       `• Ngày họp: ${dateDisplay}${mom.startTime ? ` (${mom.startTime}${mom.endTime ? ' - ' + mom.endTime : ''})` : ''}`,
       mom.location ? `• Địa điểm: ${mom.location}` : '',
-      `• Quản lý dự án (PM): ${mom.pm || '—'}`,
+      `• Chủ trì: ${mom.pm || '—'}`,
       `• Thành phần tham dự: ${attendees.length} người`,
       '',
     ].filter((l) => l !== '');
@@ -88,7 +88,7 @@ export function buildEmailBody(mom: MOM, attendees: Attendee[], matters: Matter[
     `• Document No.: ${mom.code}`,
     `• Meeting Date: ${dateDisplay}${mom.startTime ? ` (${mom.startTime}${mom.endTime ? ' - ' + mom.endTime : ''})` : ''}`,
     mom.location ? `• Location: ${mom.location}` : '',
-    `• Project Manager: ${mom.pm || '—'}`,
+    `• Chairperson: ${mom.pm || '—'}`,
     `• Attendees: ${attendees.length} participant(s)`,
     '',
   ].filter((l) => l !== '');
@@ -120,8 +120,8 @@ export function buildMarkdownExport(mom: MOM, attendees: Attendee[], matters: Ma
     `- **For Use:** ${mom.forUse}`,
     `- **Date & Time:** ${mom.meetingDate} ${mom.startTime}${mom.endTime ? ` - ${mom.endTime}` : ''}`,
     `- **Location:** ${mom.location || '—'}`,
-    `- **Project Manager:** ${mom.pm || '—'}`,
-    `- **Prepared By:** ${mom.preparedBy || '—'}`,
+    `- **Chairperson:** ${mom.pm || '—'}`,
+    `- **Secretary:** ${mom.preparedBy || '—'}`,
     '',
   ];
 

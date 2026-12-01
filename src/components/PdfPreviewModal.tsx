@@ -36,6 +36,7 @@ interface PdfPreviewModalProps {
   matters: Matter[];
   settings: BrandSettings;
   onOpenTranslate?: () => void;
+  onToggleSignatureBlock?: (enabled: boolean) => void;
   onClose: () => void;
   uiLang: AppLanguage;
 }
@@ -47,12 +48,13 @@ export const PdfPreviewModal: React.FC<PdfPreviewModalProps> = ({
   matters,
   settings,
   onOpenTranslate,
+  onToggleSignatureBlock,
   onClose,
   uiLang,
 }) => {
   const ui = getTranslations(uiLang);
 
-  const [pdfLang, setPdfLang] = useState<AppLanguage>(settings.defaultPdfLang || 'en');
+  const [pdfLang, setPdfLang] = useState<AppLanguage>(uiLang);
   const [orientation, setOrientation] = useState<PdfOrientation>(settings.defaultOrientation || 'portrait');
   const [accentColor, setAccentColor] = useState<AccentTheme>(settings.accentColor || 'navy');
   const [showSummaryBar, setShowSummaryBar] = useState(settings.showSummaryBar);
@@ -67,12 +69,12 @@ export const PdfPreviewModal: React.FC<PdfPreviewModalProps> = ({
 
   useEffect(() => {
     if (!isOpen) return;
-    setPdfLang(settings.defaultPdfLang || 'en');
+    setPdfLang(uiLang);
     setOrientation(settings.defaultOrientation || 'portrait');
     setAccentColor(settings.accentColor || 'navy');
     setShowSummaryBar(settings.showSummaryBar);
     setShowSignatureBlock(settings.showSignatureBlock);
-  }, [isOpen, settings]);
+  }, [isOpen, settings, uiLang]);
 
   const options: PdfRenderOptions = {
     lang: pdfLang,
@@ -305,7 +307,7 @@ export const PdfPreviewModal: React.FC<PdfPreviewModalProps> = ({
         </div>
 
         {/* Toggles */}
-        <div className="flex items-center gap-4">
+        <div className="flex flex-wrap items-center gap-3.5">
           <label className="inline-flex items-center gap-1.5 cursor-pointer">
             <input
               type="checkbox"
@@ -318,21 +320,42 @@ export const PdfPreviewModal: React.FC<PdfPreviewModalProps> = ({
           <label className="inline-flex items-center gap-1.5 cursor-pointer">
             <input
               type="checkbox"
-              checked={showSignatureBlock}
-              onChange={(e) => setShowSignatureBlock(e.target.checked)}
-              className="accent-blue-500"
-            />
-            <span>{ui.pdf.showSignatures}</span>
-          </label>
-          <label className="inline-flex items-center gap-1.5 cursor-pointer">
-            <input
-              type="checkbox"
               checked={includePhotos}
               onChange={(e) => setIncludePhotos(e.target.checked)}
               className="accent-blue-500"
             />
             <span>{ui.pdf.includePhotos}</span>
           </label>
+          <button
+            type="button"
+            role="switch"
+            aria-checked={showSignatureBlock}
+            onClick={() => {
+              const next = !showSignatureBlock;
+              setShowSignatureBlock(next);
+              onToggleSignatureBlock?.(next);
+            }}
+            className={`inline-flex items-center gap-2 px-2.5 py-1 rounded-full border text-[11px] font-semibold transition cursor-pointer ${
+              showSignatureBlock
+                ? 'bg-emerald-600/20 border-emerald-400/60 text-emerald-200'
+                : 'bg-slate-900 border-slate-600 text-slate-400 hover:text-slate-200'
+            }`}
+          >
+            <span
+              className={`w-6 h-3.5 rounded-full relative transition-colors ${
+                showSignatureBlock ? 'bg-emerald-500' : 'bg-slate-600'
+              }`}
+            >
+              <span
+                className={`absolute top-0.5 w-2.5 h-2.5 rounded-full bg-white transition-all ${
+                  showSignatureBlock ? 'left-3' : 'left-0.5'
+                }`}
+              />
+            </span>
+            <span>
+              {ui.pdf.showSignatures}: {showSignatureBlock ? (uiLang === 'vi' ? 'Bật' : 'ON') : uiLang === 'vi' ? 'Tắt' : 'OFF'}
+            </span>
+          </button>
         </div>
       </div>
 

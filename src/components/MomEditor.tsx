@@ -422,7 +422,7 @@ export const MomEditor: React.FC<MomEditorProps> = ({
                     type="text"
                     value={mom.pm}
                     onChange={(e) => onUpdateMom({ pm: e.target.value })}
-                    placeholder="Project Manager"
+                    placeholder={lang === 'vi' ? 'Chủ trì cuộc họp' : 'Chairperson'}
                     className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500"
                   />
                 </div>
@@ -498,7 +498,7 @@ export const MomEditor: React.FC<MomEditorProps> = ({
                     type="text"
                     value={mom.approvedBy}
                     onChange={(e) => onUpdateMom({ approvedBy: e.target.value })}
-                    placeholder="Client / Director"
+                    placeholder="Party B"
                     className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg focus:outline-none focus:border-blue-500"
                   />
                 </div>
