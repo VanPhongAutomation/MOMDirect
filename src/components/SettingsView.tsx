@@ -1,0 +1,327 @@
+import React, { useRef, useState } from 'react';
+import {
+  Check,
+  Database,
+  Download,
+  Image as ImageIcon,
+  Palette,
+  RefreshCw,
+  Trash2,
+  Upload,
+} from 'lucide-react';
+import { getTranslations } from '../i18n/translations';
+import {
+  ACCENT_PALETTES,
+  type AccentTheme,
+  type AppLanguage,
+  type BrandSettings,
+  type PdfOrientation,
+} from '../types/mom';
+import { optimizeImageFile } from '../utils/imageUtils';
+
+interface SettingsViewProps {
+  settings: BrandSettings;
+  onUpdateSettings: (patch: Partial<BrandSettings>) => void;
+  onExportBackup: () => Promise<void>;
+  onImportBackup: (jsonText: string) => Promise<void>;
+  onLoadSampleData: () => Promise<void>;
+  onClearAllData: () => Promise<void>;
+  lang: AppLanguage;
+}
+
+export const SettingsView: React.FC<SettingsViewProps> = ({
+  settings,
+  onUpdateSettings,
+  onExportBackup,
+  onImportBackup,
+  onLoadSampleData,
+  onClearAllData,
+  lang,
+}) => {
+  const t = getTranslations(lang);
+  const logoInputRef = useRef<HTMLInputElement>(null);
+  const backupInputRef = useRef<HTMLInputElement>(null);
+  const [savedNotice, setSavedNotice] = useState(false);
+
+  const flashSaved = () => {
+    setSavedNotice(true);
+    setTimeout(() => setSavedNotice(false), 1800);
+  };
+
+  const handlePatch = (patch: Partial<BrandSettings>) => {
+    onUpdateSettings(patch);
+    flashSaved();
+  };
+
+  const handleLogoUpload = async (file: File) => {
+    const dataUrl = await optimizeImageFile(file, 400, 400, 0.92, true);
+    handlePatch({ logoDataUrl: dataUrl });
+  };
+
+  const handleRestoreFile = async (file: File) => {
+    const text = await file.text();
+    try {
+      await onImportBackup(text);
+      alert(lang === 'vi' ? 'Khôi phục dữ liệu thành công!' : 'Backup restored successfully!');
+    } catch (err) {
+      alert(err instanceof Error ? err.message : 'Invalid JSON backup');
+    }
+  };
+
+  return (
+    <div className="flex-1 overflow-y-auto bg-slate-50 p-6">
+      <div className="max-w-4xl mx-auto space-y-6">
+        <div className="flex items-center justify-between">
+          <div>
+            <h1 className="text-xl font-extrabold text-slate-900">{t.settings.title}</h1>
+            <p className="text-xs text-slate-500 mt-0.5">{t.settings.subtitle}</p>
+          </div>
+          {savedNotice && (
+            <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-emerald-100 text-emerald-800 text-xs font-semibold">
+              <Check className="w-3.5 h-3.5" />
+              {t.settings.savedToast}
+            </span>
+          )}
+        </div>
+
+        {/* Branding Section */}
+        <section className="bg-white rounded-2xl border border-slate-200 shadow-2xs overflow-hidden">
+          <div className="px-5 py-3.5 border-b border-slate-100 bg-slate-50/70 flex items-center gap-2 font-bold text-sm text-slate-900">
+            <Palette className="w-4 h-4 text-blue-700" />
+            {t.settings.brandingSec}
+          </div>
+
+          <div className="p-5 space-y-5">
+            {/* Logo upload */}
+            <div className="flex flex-wrap items-center gap-4">
+              <div className="w-20 h-20 rounded-xl border border-slate-200 bg-slate-50 flex items-center justify-center overflow-hidden p-2">
+                {settings.logoDataUrl ? (
+                  <img src={settings.logoDataUrl} alt="Company Logo" className="max-w-full max-h-full object-contain" />
+                ) : (
+                  <ImageIcon className="w-8 h-8 text-slate-300" />
+                )}
+              </div>
+              <div className="space-y-2">
+                <div className="text-xs font-semibold text-slate-700">{t.settings.logo}</div>
+                <div className="flex items-center gap-2">
+                  <input
+                    ref={logoInputRef}
+                    type="file"
+                    accept="image/*"
+                    className="hidden"
+                    onChange={(e) => {
+                      const f = e.target.files?.[0];
+                      if (f) void handleLogoUpload(f);
+                      e.target.value = '';
+                    }}
+                  />
+                  <button
+                    type="button"
+                    onClick={() => logoInputRef.current?.click()}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold cursor-pointer"
+                  >
+                    <Upload className="w-3.5 h-3.5" />
+                    {t.settings.uploadLogo}
+                  </button>
+                  {settings.logoDataUrl && (
+                    <button
+                      type="button"
+                      onClick={() => handlePatch({ logoDataUrl: '' })}
+                      className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-slate-200 text-rose-600 hover:bg-rose-50 text-xs font-semibold cursor-pointer"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                      {t.settings.removeLogo}
+                    </button>
+                  )}
+                </div>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              <div>
+                <label className="block text-xs font-semibold text-slate-600 mb-1">{t.settings.companyName}</label>
+                <input
+                  type="text"
+                  value={settings.companyName}
+                  onChange={(e) => handlePatch({ companyName: e.target.value })}
+                  className="w-full px-3 py-2 text-sm font-semibold border border-slate-200 rounded-lg focus:outline-none focus:border-blue-500"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-slate-600 mb-1">{t.settings.companySubtitle}</label>
+                <input
+                  type="text"
+                  value={settings.companySubtitle}
+                  onChange={(e) => handlePatch({ companySubtitle: e.target.value })}
+                  className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg focus:outline-none focus:border-blue-500"
+                />
+              </div>
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold text-slate-600 mb-2">{t.settings.accentColor}</label>
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+                {(Object.keys(ACCENT_PALETTES) as AccentTheme[]).map((themeKey) => {
+                  const p = ACCENT_PALETTES[themeKey];
+                  const active = settings.accentColor === themeKey;
+                  return (
+                    <button
+                      key={themeKey}
+                      type="button"
+                      onClick={() => handlePatch({ accentColor: themeKey })}
+                      className={`p-3 rounded-xl border text-left flex items-center gap-2.5 transition cursor-pointer ${
+                        active ? 'border-blue-600 bg-blue-50/50 ring-2 ring-blue-500/20' : 'border-slate-200 hover:bg-slate-50'
+                      }`}
+                    >
+                      <span className="w-6 h-6 rounded-full shrink-0" style={{ backgroundColor: p.primary }} />
+                      <span className="text-xs font-semibold text-slate-800">{p.name}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold text-slate-600 mb-1">{t.settings.footerText}</label>
+              <input
+                type="text"
+                value={settings.footerText}
+                onChange={(e) => handlePatch({ footerText: e.target.value })}
+                className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg focus:outline-none focus:border-blue-500"
+              />
+            </div>
+          </div>
+        </section>
+
+        {/* PDF Defaults */}
+        <section className="bg-white rounded-2xl border border-slate-200 shadow-2xs overflow-hidden">
+          <div className="px-5 py-3.5 border-b border-slate-100 bg-slate-50/70 font-bold text-sm text-slate-900">
+            {t.settings.pdfDefaultsSec}
+          </div>
+          <div className="p-5 grid grid-cols-1 sm:grid-cols-3 gap-4">
+            <div>
+              <label className="block text-xs font-semibold text-slate-600 mb-1">{t.settings.defaultPreparedBy}</label>
+              <input
+                type="text"
+                value={settings.defaultPreparedBy}
+                onChange={(e) => handlePatch({ defaultPreparedBy: e.target.value })}
+                className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg focus:outline-none focus:border-blue-500"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-slate-600 mb-1">{t.pdf.pdfLang}</label>
+              <select
+                value={settings.defaultPdfLang}
+                onChange={(e) => handlePatch({ defaultPdfLang: e.target.value as AppLanguage })}
+                className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg bg-white"
+              >
+                <option value="en">English (MINUTES OF MEETING)</option>
+                <option value="vi">Tiếng Việt (BIÊN BẢN CUỘC HỌP)</option>
+              </select>
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-slate-600 mb-1">{t.pdf.orientation}</label>
+              <select
+                value={settings.defaultOrientation}
+                onChange={(e) => handlePatch({ defaultOrientation: e.target.value as PdfOrientation })}
+                className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg bg-white"
+              >
+                <option value="portrait">{t.pdf.portrait}</option>
+                <option value="landscape">{t.pdf.landscape}</option>
+              </select>
+            </div>
+            <div className="sm:col-span-3 flex flex-wrap gap-6 pt-1 text-xs font-medium text-slate-700">
+              <label className="inline-flex items-center gap-2 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={settings.showSummaryBar}
+                  onChange={(e) => handlePatch({ showSummaryBar: e.target.checked })}
+                  className="accent-blue-700"
+                />
+                {t.pdf.showSummary}
+              </label>
+              <label className="inline-flex items-center gap-2 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={settings.showSignatureBlock}
+                  onChange={(e) => handlePatch({ showSignatureBlock: e.target.checked })}
+                  className="accent-blue-700"
+                />
+                {t.pdf.showSignatures}
+              </label>
+            </div>
+          </div>
+        </section>
+
+        {/* Data Backup & Restore */}
+        <section className="bg-white rounded-2xl border border-slate-200 shadow-2xs overflow-hidden">
+          <div className="px-5 py-3.5 border-b border-slate-100 bg-slate-50/70 flex items-center gap-2 font-bold text-sm text-slate-900">
+            <Database className="w-4 h-4 text-emerald-700" />
+            {t.settings.dataSec}
+          </div>
+          <div className="p-5 space-y-4">
+            <p className="text-xs text-slate-600 leading-relaxed">{t.settings.dataDesc}</p>
+            <div className="flex flex-wrap items-center gap-2.5">
+              <button
+                type="button"
+                onClick={onExportBackup}
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-blue-700 hover:bg-blue-800 text-white text-xs font-bold cursor-pointer"
+              >
+                <Download className="w-3.5 h-3.5" />
+                {t.settings.backupJson}
+              </button>
+
+              <input
+                ref={backupInputRef}
+                type="file"
+                accept="application/json,.json"
+                className="hidden"
+                onChange={(e) => {
+                  const f = e.target.files?.[0];
+                  if (f) void handleRestoreFile(f);
+                  e.target.value = '';
+                }}
+              />
+              <button
+                type="button"
+                onClick={() => backupInputRef.current?.click()}
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-slate-800 text-xs font-semibold cursor-pointer"
+              >
+                <Upload className="w-3.5 h-3.5" />
+                {t.settings.restoreJson}
+              </button>
+
+              <button
+                type="button"
+                onClick={onLoadSampleData}
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-slate-800 text-xs font-semibold cursor-pointer"
+              >
+                <RefreshCw className="w-3.5 h-3.5" />
+                {t.settings.resetSample}
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  if (
+                    window.confirm(
+                      lang === 'vi'
+                        ? 'Bạn có chắc muốn xóa toàn bộ MOM, Danh bạ và dữ liệu không?'
+                        : 'Are you sure you want to permanently clear all MOMs and Contacts?',
+                    )
+                  ) {
+                    void onClearAllData();
+                  }
+                }}
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg border border-rose-200 bg-rose-50 hover:bg-rose-100 text-rose-700 text-xs font-semibold cursor-pointer"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+                {t.settings.clearAll}
+              </button>
+            </div>
+          </div>
+        </section>
+      </div>
+    </div>
+  );
+};
