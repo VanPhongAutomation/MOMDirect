@@ -4,6 +4,7 @@ import {
   ArrowDown,
   ArrowRightLeft,
   ArrowUp,
+  AudioLines,
   BookmarkPlus,
   CheckCircle2,
   Copy,
@@ -69,6 +70,8 @@ interface MomEditorProps {
   onOpenPdfPreview: () => void;
   onOpenShareModal: () => void;
   onOpenTranslateModal: () => void;
+  isAudioPanelOpen: boolean;
+  onToggleAudioPanel: () => void;
   canUndoTranslation: boolean;
   onUndoTranslation: () => void;
   onOpenTransferModal: (matterId: string | null, dest: 'NEW_FOLLOWUP' | 'EXISTING_MOM') => void;
@@ -101,6 +104,8 @@ export const MomEditor: React.FC<MomEditorProps> = ({
   onOpenPdfPreview,
   onOpenShareModal,
   onOpenTranslateModal,
+  isAudioPanelOpen,
+  onToggleAudioPanel,
   canUndoTranslation,
   onUndoTranslation,
   onOpenTransferModal,
@@ -185,7 +190,7 @@ export const MomEditor: React.FC<MomEditorProps> = ({
   const closedCount = matters.filter((m) => m.status === 'CLOSED').length;
 
   return (
-    <div className="flex-1 flex flex-col h-full overflow-hidden bg-slate-50">
+    <div className="flex-1 min-w-0 flex flex-col h-full overflow-hidden bg-slate-50">
       {/* Sticky Executive Action Header */}
       <header className="bg-white border-b border-slate-200 px-6 py-3 flex flex-wrap items-center justify-between gap-3 shrink-0 shadow-2xs z-20">
         <div className="flex items-center gap-3 min-w-0">
@@ -224,8 +229,29 @@ export const MomEditor: React.FC<MomEditorProps> = ({
 
           <button
             type="button"
+            onClick={onToggleAudioPanel}
+            className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border text-xs font-semibold transition cursor-pointer ${
+              isAudioPanelOpen
+                ? 'bg-indigo-700 border-indigo-700 text-white shadow-xs'
+                : 'border-indigo-200 bg-indigo-50/70 hover:bg-indigo-100 text-indigo-800'
+            }`}
+            title={lang === 'vi' ? 'Ghi âm, Văn bản Raw & AI Tạo MOM' : 'Audio Transcript & AI MOM Studio'}
+          >
+            <AudioLines className="w-3.5 h-3.5" />
+            <span>{lang === 'vi' ? 'Ghi âm & AI' : 'Audio & AI'}</span>
+            {mom.rawTranscript?.trim() && (
+              <span
+                className={`w-2 h-2 rounded-full ${
+                  isAudioPanelOpen ? 'bg-emerald-300' : 'bg-emerald-500'
+                }`}
+              />
+            )}
+          </button>
+
+          <button
+            type="button"
             onClick={onOpenTranslateModal}
-            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-indigo-200 bg-indigo-50/70 hover:bg-indigo-100 text-indigo-800 text-xs font-semibold transition cursor-pointer"
+            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs font-semibold transition cursor-pointer"
             title={lang === 'vi' ? 'Dịch toàn bộ nội dung MOM sang Tiếng Anh' : 'Translate full MOM content to English'}
           >
             <Languages className="w-3.5 h-3.5 text-indigo-600" />

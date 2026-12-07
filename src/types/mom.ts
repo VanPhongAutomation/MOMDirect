@@ -39,6 +39,12 @@ export interface MOM {
   nextMeetingDate: string; // YYYY-MM-DD or ''
   preparedBy: string;
   approvedBy: string;
+  rawTranscript?: string;
+  transcriptMeta?: {
+    sourceFileName?: string;
+    provider?: string;
+    updatedAt?: string;
+  };
   createdAt: string;
   updatedAt: string;
 }

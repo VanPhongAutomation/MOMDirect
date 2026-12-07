@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { CheckCircle2, FileText } from 'lucide-react';
 import { ActionTrackerView } from './components/ActionTrackerView';
+import { AudioTranscriptPanel } from './components/AudioTranscriptPanel';
 import { ContactsView } from './components/ContactsView';
 import { MomEditor } from './components/MomEditor';
 import { MomListPanel } from './components/MomListPanel';
@@ -14,6 +15,7 @@ import {
   type TransferMethod,
 } from './components/TransferModal';
 import { TranslateModal } from './components/TranslateModal';
+import type { ExtractedAttendeeSuggestion, ExtractedMatterSuggestion } from './utils/audioAiService';
 import type { TranslatedMomDraft, TranslateDirection } from './utils/translator';
 import {
   db,
@@ -61,10 +63,11 @@ export default function App() {
   const [saveState, setSaveState] = useState<'saved' | 'saving'>('saved');
   const [toast, setToast] = useState<string | null>(null);
 
-  // Modals
+  // Modals & Panels
   const [isPdfPreviewOpen, setIsPdfPreviewOpen] = useState(false);
   const [isShareOpen, setIsShareOpen] = useState(false);
   const [isTranslateOpen, setIsTranslateOpen] = useState(false);
+  const [isAudioPanelOpen, setIsAudioPanelOpen] = useState(false);
   const [translationUndoSnapshot, setTranslationUndoSnapshot] = useState<{
     mom: MOM;
     attendees: Attendee[];
@@ -748,6 +751,109 @@ export default function App() {
     showToast(lang === 'vi' ? 'Đã nạp thêm dữ liệu mẫu!' : 'Sample data loaded!');
   };
 
+  // Audio Transcript & AI MOM Extraction handlers
+  const handleUpdateTranscript = (
+    rawTranscript: string,
+    transcriptMeta?: MOM['transcriptMeta'],
+  ) => {
+    void handleUpdateMom({ rawTranscript, transcriptMeta });
+  };
+
+  const handleQuickAddMatterFromSnippet = async (snippet: string) => {
+    if (!selectedMom || !snippet.trim()) return;
+    const start = selectedMom.meetingDate || new Date().toISOString().slice(0, 10);
+    const due = new Date(start);
+    due.setDate(due.getDate() + 7);
+    await handleSaveMatter({
+      scope: selectedAttendees[0]?.company || 'General',
+      severity: 'MEDIUM',
+      pic: 'Not defined',
+      status: 'OPEN',
+      startDate: start,
+      endDate: due.toISOString().slice(0, 10),
+      content: snippet.trim(),
+      photos: [],
+    });
+    showToast(
+      lang === 'vi'
+        ? 'Đã thêm đoạn transcript vào Nội dung thảo luận!'
+        : 'Added transcript snippet as new Matter!',
+    );
+  };
+
+  const handleApplyExtractedMom = async (payload: {
+    title?: string;
+    location?: string;
+    objective?: string;
+    attendees: ExtractedAttendeeSuggestion[];
+    matters: ExtractedMatterSuggestion[];
+  }) => {
+    if (!selectedMom) return;
+    const nowIso = new Date().toISOString();
+
+    const momPatch: Partial<MOM> = {};
+    if (payload.title) momPatch.title = payload.title;
+    if (payload.location) momPatch.location = payload.location;
+    if (payload.objective) momPatch.objective = payload.objective;
+
+    const updatedMom: MOM = {
+      ...selectedMom,
+      ...momPatch,
+      updatedAt: nowIso,
+    };
+
+    let attOrder = selectedAttendees.reduce((acc, a) => Math.max(acc, a.order), 0);
+    const newAttendees: Attendee[] = payload.attendees.map((a) => {
+      attOrder += 1;
+      return {
+        id: generateId(),
+        momId: selectedMom.id,
+        company: a.company || 'General',
+        salutation: a.salutation || 'Mr.',
+        name: a.name,
+        position: a.position || '',
+        email: '',
+        role: a.role || 'Attendee',
+        order: attOrder,
+      };
+    });
+
+    const baseDate = selectedMom.meetingDate || nowIso.slice(0, 10);
+    let matOrder = selectedMatters.reduce((acc, m) => Math.max(acc, m.order), 0);
+    const newMatters: Matter[] = payload.matters.map((m) => {
+      matOrder += 1;
+      const d = new Date(baseDate);
+      d.setDate(d.getDate() + (m.dueDateOffsetDays || 7));
+      return {
+        id: generateId(),
+        momId: selectedMom.id,
+        order: matOrder,
+        scope: m.scope || 'General',
+        severity: m.severity || 'MEDIUM',
+        pic: m.pic || 'Not defined',
+        status: m.status || 'OPEN',
+        startDate: baseDate,
+        endDate: d.toISOString().slice(0, 10),
+        content: m.content,
+        photos: [],
+        updatedAt: nowIso,
+      };
+    });
+
+    await db.transaction('rw', [db.moms, db.attendees, db.matters], async () => {
+      await db.moms.put(updatedMom);
+      if (newAttendees.length) await db.attendees.bulkPut(newAttendees);
+      if (newMatters.length) await db.matters.bulkPut(newMatters);
+    });
+
+    await reloadAllFromDb(selectedMom.id);
+    showToast(
+      lang === 'vi'
+        ? `Đã chèn ${newAttendees.length} người tham dự & ${newMatters.length} nội dung vào MOM!`
+        : `Inserted ${newAttendees.length} attendee(s) & ${newMatters.length} matter(s) into MOM!`,
+    );
+  };
+
   const handleClearAllData = async () => {
     await db.transaction('rw', [db.moms, db.attendees, db.matters, db.contacts, db.ccLists], async () => {
       await Promise.all([
@@ -801,35 +907,53 @@ export default function App() {
             />
 
             {selectedMom ? (
-              <MomEditor
-                mom={selectedMom}
-                attendees={selectedAttendees}
-                matters={selectedMatters}
-                contacts={contacts}
-                onUpdateMom={handleUpdateMom}
-                onDeleteMom={handleDeleteMom}
-                onDuplicateMom={handleDuplicateMom}
-                onExportSingleJson={() => void handleExportSingleMomJson()}
-                onAddAttendee={handleAddAttendee}
-                onAddAttendeesFromContacts={handleAddAttendeesFromContacts}
-                onUpdateAttendee={handleUpdateAttendee}
-                onDeleteAttendee={handleDeleteAttendee}
-                onSaveAttendeeToContacts={handleSaveAttendeeToContacts}
-                onSaveMatter={handleSaveMatter}
-                onDeleteMatter={handleDeleteMatter}
-                onCycleMatterStatus={handleCycleMatterStatus}
-                onMoveMatter={handleMoveMatter}
-                onOpenPdfPreview={() => setIsPdfPreviewOpen(true)}
-                onOpenShareModal={() => setIsShareOpen(true)}
-                onOpenTranslateModal={() => setIsTranslateOpen(true)}
-                canUndoTranslation={translationUndoSnapshot?.mom.id === selectedMom.id}
-                onUndoTranslation={() => void handleUndoTranslation()}
-                onOpenTransferModal={(matterId, dest) =>
-                  setTransferConfig({ open: true, matterId, dest })
-                }
-                saveState={saveState}
-                lang={lang}
-              />
+              <>
+                <MomEditor
+                  mom={selectedMom}
+                  attendees={selectedAttendees}
+                  matters={selectedMatters}
+                  contacts={contacts}
+                  onUpdateMom={handleUpdateMom}
+                  onDeleteMom={handleDeleteMom}
+                  onDuplicateMom={handleDuplicateMom}
+                  onExportSingleJson={() => void handleExportSingleMomJson()}
+                  onAddAttendee={handleAddAttendee}
+                  onAddAttendeesFromContacts={handleAddAttendeesFromContacts}
+                  onUpdateAttendee={handleUpdateAttendee}
+                  onDeleteAttendee={handleDeleteAttendee}
+                  onSaveAttendeeToContacts={handleSaveAttendeeToContacts}
+                  onSaveMatter={handleSaveMatter}
+                  onDeleteMatter={handleDeleteMatter}
+                  onCycleMatterStatus={handleCycleMatterStatus}
+                  onMoveMatter={handleMoveMatter}
+                  onOpenPdfPreview={() => setIsPdfPreviewOpen(true)}
+                  onOpenShareModal={() => setIsShareOpen(true)}
+                  onOpenTranslateModal={() => setIsTranslateOpen(true)}
+                  isAudioPanelOpen={isAudioPanelOpen}
+                  onToggleAudioPanel={() => setIsAudioPanelOpen((s) => !s)}
+                  canUndoTranslation={translationUndoSnapshot?.mom.id === selectedMom.id}
+                  onUndoTranslation={() => void handleUndoTranslation()}
+                  onOpenTransferModal={(matterId, dest) =>
+                    setTransferConfig({ open: true, matterId, dest })
+                  }
+                  saveState={saveState}
+                  lang={lang}
+                />
+                {isAudioPanelOpen && (
+                  <AudioTranscriptPanel
+                    key={selectedMom.id}
+                    mom={selectedMom}
+                    attendees={selectedAttendees}
+                    onUpdateTranscript={handleUpdateTranscript}
+                    onQuickAddMatterFromSnippet={(snippet) =>
+                      void handleQuickAddMatterFromSnippet(snippet)
+                    }
+                    onApplyExtractedMom={handleApplyExtractedMom}
+                    onClose={() => setIsAudioPanelOpen(false)}
+                    lang={lang}
+                  />
+                )}
+              </>
             ) : (
               <div className="flex-1 flex flex-col items-center justify-center p-10 text-center bg-slate-50">
                 <div className="w-16 h-16 rounded-2xl bg-blue-100 text-blue-700 flex items-center justify-center mb-4">

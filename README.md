@@ -12,6 +12,10 @@
 - **1-Click Full Content Translation (`VI ↔ EN`)**:
   - Side-by-side editable translation preview for Title, Location, Objective, Attendee Positions, Discussed Matters, and Photo Captions.
   - Works immediately with Free Instant Translate (no API key required) or optional Gemini / OpenAI API keys, with **Save as New EN Copy** or **Overwrite + 1-Click Undo**.
+- **Audio Recording → Raw Transcript → AI MOM Studio**:
+  - Upload meeting recordings (`.mp3`, `.m4a`, `.wav`, `.ogg`, `.webm`, `.mp4`, with automatic in-browser chunking for long meetings) or record directly via microphone.
+  - Choose between **Google Gemini**, **Groq AI (Whisper v3 Turbo + Llama 3.3)**, or **OpenAI (Whisper + GPT-4o-mini)** with local BYOK API Key management.
+  - Dockable split-view **Raw Transcript** saved inside each MOM and `.json` backup, highlight-to-add Matter, and 1-click AI extraction of Objective, Attendees, and Discussed Matters.
 - **Smart Engineering Workflow**:
   - Linked `Scope` (Attendee Companies) → `PIC` (Company Attendees) quick-pickers.
   - `Ctrl+V` direct screenshot paste into Matter photo attachments + lightbox viewer.
