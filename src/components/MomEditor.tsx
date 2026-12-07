@@ -583,9 +583,9 @@ export const MomEditor: React.FC<MomEditorProps> = ({
             {/* Quick Inline Add/Edit Bar */}
             <form
               onSubmit={handleSubmitAttendee}
-              className="p-4 bg-slate-50/40 border-b border-slate-100 grid grid-cols-2 md:grid-cols-6 xl:grid-cols-12 gap-2.5 items-end"
+              className="p-4 bg-slate-50/40 border-b border-slate-100 grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 2xl:grid-cols-12 gap-2.5 items-end"
             >
-              <div className="col-span-2 md:col-span-2 xl:col-span-2">
+              <div className="col-span-2 sm:col-span-1 lg:col-span-2 2xl:col-span-2">
                 <label className="block text-[10px] font-semibold text-slate-500 mb-0.5">{t.editor.company}</label>
                 <input
                   type="text"
@@ -595,7 +595,7 @@ export const MomEditor: React.FC<MomEditorProps> = ({
                   className="w-full px-2.5 py-1.5 text-xs bg-white border border-slate-200 rounded-lg focus:outline-none focus:border-blue-500"
                 />
               </div>
-              <div className="col-span-1 md:col-span-1 xl:col-span-1">
+              <div className="col-span-1 sm:col-span-1 lg:col-span-1 2xl:col-span-1">
                 <label className="block text-[10px] font-semibold text-slate-500 mb-0.5">{t.editor.salutation}</label>
                 <select
                   value={attSalutation}
@@ -609,7 +609,7 @@ export const MomEditor: React.FC<MomEditorProps> = ({
                   ))}
                 </select>
               </div>
-              <div className="col-span-1 md:col-span-3 xl:col-span-2">
+              <div className="col-span-1 sm:col-span-1 lg:col-span-3 2xl:col-span-2">
                 <label className="block text-[10px] font-semibold text-slate-500 mb-0.5">{t.editor.name} *</label>
                 <input
                   type="text"
@@ -620,7 +620,7 @@ export const MomEditor: React.FC<MomEditorProps> = ({
                   className="w-full px-2.5 py-1.5 text-xs bg-white border border-slate-200 rounded-lg focus:outline-none focus:border-blue-500"
                 />
               </div>
-              <div className="col-span-1 md:col-span-2 xl:col-span-2">
+              <div className="col-span-1 sm:col-span-1 lg:col-span-2 2xl:col-span-2">
                 <label className="block text-[10px] font-semibold text-slate-500 mb-0.5">{t.editor.position}</label>
                 <input
                   type="text"
@@ -630,7 +630,7 @@ export const MomEditor: React.FC<MomEditorProps> = ({
                   className="w-full px-2.5 py-1.5 text-xs bg-white border border-slate-200 rounded-lg focus:outline-none focus:border-blue-500"
                 />
               </div>
-              <div className="col-span-1 md:col-span-2 xl:col-span-2">
+              <div className="col-span-1 sm:col-span-1 lg:col-span-2 2xl:col-span-2">
                 <label className="block text-[10px] font-semibold text-slate-500 mb-0.5">{t.editor.email}</label>
                 <input
                   type="email"
@@ -640,7 +640,7 @@ export const MomEditor: React.FC<MomEditorProps> = ({
                   className="w-full px-2.5 py-1.5 text-xs bg-white border border-slate-200 rounded-lg focus:outline-none focus:border-blue-500"
                 />
               </div>
-              <div className="col-span-1 md:col-span-1 xl:col-span-2">
+              <div className="col-span-1 sm:col-span-1 lg:col-span-1 2xl:col-span-2">
                 <label className="block text-[10px] font-semibold text-slate-500 mb-0.5">{t.editor.role}</label>
                 <select
                   value={attRole}
@@ -654,7 +654,7 @@ export const MomEditor: React.FC<MomEditorProps> = ({
                   ))}
                 </select>
               </div>
-              <div className="col-span-1 md:col-span-1 xl:col-span-1 flex gap-1">
+              <div className="col-span-1 sm:col-span-3 lg:col-span-1 2xl:col-span-1 flex gap-1">
                 <button
                   type="submit"
                   className="flex-1 inline-flex items-center justify-center gap-1 px-2.5 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold transition cursor-pointer whitespace-nowrap"

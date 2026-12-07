@@ -409,7 +409,7 @@ export const AudioTranscriptPanel: React.FC<AudioTranscriptPanelProps> = ({
           }`}
         >
           <FileAudio className="w-3.5 h-3.5 shrink-0" />
-          <span className="truncate">{isVi ? '1. Công cụ & Audio' : '1. Tool & Audio'}</span>
+          <span className="truncate">{isVi ? '1. AI & Audio' : '1. AI & Audio'}</span>
         </button>
 
         <button

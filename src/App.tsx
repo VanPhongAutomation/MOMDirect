@@ -897,14 +897,16 @@ export default function App() {
       <main className="flex-1 flex min-w-0 h-full overflow-hidden">
         {activeTab === 'workspace' && (
           <>
-            <MomListPanel
-              moms={moms}
-              allMatters={matters}
-              selectedMomId={selectedMomId}
-              onSelectMom={setSelectedMomId}
-              onCreateFromTemplate={handleCreateFromTemplate}
-              lang={lang}
-            />
+            {!isAudioPanelOpen && (
+              <MomListPanel
+                moms={moms}
+                allMatters={matters}
+                selectedMomId={selectedMomId}
+                onSelectMom={setSelectedMomId}
+                onCreateFromTemplate={handleCreateFromTemplate}
+                lang={lang}
+              />
+            )}
 
             {selectedMom ? (
               <>
