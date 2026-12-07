@@ -17,6 +17,7 @@ import {
   Mic,
   Minimize2,
   PlusCircle,
+  RefreshCw,
   Search,
   Sparkles,
   Square,
@@ -37,6 +38,7 @@ import {
   type ExtractedMatterSuggestion,
   type ExtractedMomDraft,
   extractMomFromTranscript,
+  fetchAvailableGeminiModels,
   getSavedApiKey,
   saveApiKey,
   transcribeAudioFile,
@@ -103,7 +105,31 @@ export const AudioTranscriptPanel: React.FC<AudioTranscriptPanelProps> = ({
   const [apiKey, setApiKey] = useState(() => getSavedApiKey(provider));
   const [showKey, setShowKey] = useState(false);
   const [model, setModel] = useState(() => AUDIO_AI_PROVIDERS[provider].defaultModel);
+  const [geminiModels, setGeminiModels] = useState(AUDIO_AI_PROVIDERS.gemini.models);
+  const [loadingModels, setLoadingModels] = useState(false);
   const [languageHint, setLanguageHint] = useState<'auto' | 'vi' | 'en'>('auto');
+
+  const refreshGeminiModels = async (keyToUse: string) => {
+    if (!keyToUse.trim()) return;
+    setLoadingModels(true);
+    try {
+      const list = await fetchAvailableGeminiModels(keyToUse);
+      setGeminiModels(list);
+      if (provider === 'gemini' && list.length > 0 && !list.some((m) => m.id === model)) {
+        setModel(list[0].id);
+      }
+    } catch {
+      // Keep default list silently if key is incomplete/invalid
+    } finally {
+      setLoadingModels(false);
+    }
+  };
+
+  useEffect(() => {
+    if (provider === 'gemini' && apiKey.trim().length > 20) {
+      void refreshGeminiModels(apiKey);
+    }
+  }, [provider, apiKey]);
   const [includeTimestamps, setIncludeTimestamps] = useState(true);
   const [extractOutputLang, setExtractOutputLang] = useState<AppLanguage>(lang);
 
@@ -576,13 +602,27 @@ export const AudioTranscriptPanel: React.FC<AudioTranscriptPanelProps> = ({
             {/* Model & Options */}
             <div className="grid grid-cols-2 gap-2 pt-1">
               <div>
-                <label className="block text-[10px] font-semibold text-slate-500 mb-0.5">Model</label>
+                <div className="flex items-center justify-between mb-0.5">
+                  <label className="text-[10px] font-semibold text-slate-500">Model</label>
+                  {provider === 'gemini' && apiKey.trim() && (
+                    <button
+                      type="button"
+                      onClick={() => void refreshGeminiModels(apiKey)}
+                      disabled={loadingModels}
+                      title={isVi ? 'Cập nhật danh sách model từ API Key' : 'Refresh live models'}
+                      className="text-[10px] text-blue-600 hover:underline inline-flex items-center gap-0.5 cursor-pointer"
+                    >
+                      <RefreshCw className={`w-2.5 h-2.5 ${loadingModels ? 'animate-spin' : ''}`} />
+                      {isVi ? 'Cập nhật' : 'Sync'}
+                    </button>
+                  )}
+                </div>
                 <select
                   value={model}
                   onChange={(e) => setModel(e.target.value)}
                   className="w-full px-2 py-1.5 text-[11px] bg-white border border-slate-200 rounded-lg focus:outline-none focus:border-blue-500"
                 >
-                  {activeProviderMeta.models.map((m) => (
+                  {(provider === 'gemini' ? geminiModels : activeProviderMeta.models).map((m) => (
                     <option key={m.id} value={m.id}>
                       {m.label}
                     </option>

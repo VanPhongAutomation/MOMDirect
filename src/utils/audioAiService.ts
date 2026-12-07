@@ -34,11 +34,12 @@ export const AUDIO_AI_PROVIDERS: Record<AudioAiProvider, ProviderMeta> = {
     descEn: 'Best accuracy for Vietnamese + technical English. Handles transcription & MOM extraction.',
     keyUrl: 'https://aistudio.google.com/apikey',
     keyPlaceholder: 'AIzaSy...',
-    defaultModel: 'gemini-2.5-flash',
+    defaultModel: 'gemini-3.5-flash-lite',
     models: [
-      { id: 'gemini-2.5-flash', label: 'Gemini 2.5 Flash (Nhanh & Chuẩn nhất)' },
-      { id: 'gemini-2.0-flash', label: 'Gemini 2.0 Flash (Ổn định)' },
-      { id: 'gemini-2.5-pro', label: 'Gemini 2.5 Pro (Chuyên sâu)' },
+      { id: 'gemini-3.5-flash-lite', label: 'Gemini 3.5 Flash-Lite (Khuyên dùng • Mới nhất)' },
+      { id: 'gemini-3.5-flash', label: 'Gemini 3.5 Flash (Chuyên sâu)' },
+      { id: 'gemini-2.5-flash-lite', label: 'Gemini 2.5 Flash-Lite' },
+      { id: 'gemini-2.5-pro', label: 'Gemini 2.5 Pro' },
     ],
     storageKey: 'mom_studio_translate_key_gemini',
   },
@@ -88,6 +89,125 @@ export function saveApiKey(provider: AudioAiProvider, key: string): void {
   } else {
     localStorage.removeItem(storageKey);
   }
+}
+
+/**
+ * Fetches live Gemini models available for the user's API key (generateContent-capable)
+ * so the app stays future-proof as Google rotates model IDs.
+ */
+export async function fetchAvailableGeminiModels(
+  apiKey: string,
+): Promise<Array<{ id: string; label: string }>> {
+  const trimmed = apiKey.trim();
+  if (!trimmed) return AUDIO_AI_PROVIDERS.gemini.models;
+
+  const res = await fetch(
+    `https://generativelanguage.googleapis.com/v1beta/models?key=${encodeURIComponent(trimmed)}`,
+  );
+  if (!res.ok) {
+    throw new Error(`Gemini Models API (${res.status})`);
+  }
+  const data = await res.json();
+  const rawModels: Array<{
+    name?: string;
+    displayName?: string;
+    supportedGenerationMethods?: string[];
+  }> = Array.isArray(data?.models) ? data.models : [];
+
+  const usable = rawModels
+    .filter(
+      (m) =>
+        typeof m.name === 'string' &&
+        m.name.includes('gemini') &&
+        !m.name.includes('embedding') &&
+        !m.name.includes('tts') &&
+        !m.name.includes('imagen') &&
+        Array.isArray(m.supportedGenerationMethods) &&
+        m.supportedGenerationMethods.includes('generateContent'),
+    )
+    .map((m) => {
+      const id = m.name!.replace(/^models\//, '');
+      return {
+        id,
+        label: m.displayName ? `${m.displayName} (${id})` : id,
+      };
+    });
+
+  // Sort newest / flash-lite models first
+  usable.sort((a, b) => {
+    const score = (id: string) => {
+      if (id === 'gemini-3.5-flash-lite') return 100;
+      if (id.includes('3.5-flash')) return 95;
+      if (id.includes('3.0-flash') || id.includes('3-flash')) return 90;
+      if (id.includes('flash-lite')) return 80;
+      if (id.includes('flash')) return 70;
+      if (id.includes('pro')) return 60;
+      return 10;
+    };
+    return score(b.id) - score(a.id) || b.id.localeCompare(a.id);
+  });
+
+  return usable.length > 0 ? usable : AUDIO_AI_PROVIDERS.gemini.models;
+}
+
+/**
+ * Calls Gemini generateContent with automatic fallback to `gemini-3.5-flash-lite`
+ * or the first live available Flash model if the chosen model returns 404.
+ */
+async function callGeminiWithFallback(
+  preferredModel: string,
+  apiKey: string,
+  body: Record<string, unknown>,
+): Promise<Record<string, unknown>> {
+  const attempt = async (modelId: string) => {
+    const res = await fetch(
+      `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
+        modelId,
+      )}:generateContent?key=${encodeURIComponent(apiKey.trim())}`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      },
+    );
+    return res;
+  };
+
+  let res = await attempt(preferredModel);
+
+  if (res.status === 404) {
+    // Try gemini-3.5-flash-lite first, then query live models list
+    const fallbackCandidates: string[] = [];
+    if (preferredModel !== 'gemini-3.5-flash-lite') {
+      fallbackCandidates.push('gemini-3.5-flash-lite');
+    }
+    try {
+      const liveModels = await fetchAvailableGeminiModels(apiKey);
+      for (const m of liveModels) {
+        if (m.id !== preferredModel && !fallbackCandidates.includes(m.id)) {
+          fallbackCandidates.push(m.id);
+        }
+      }
+    } catch {
+      // Ignore model list errors; fall through to static candidates
+    }
+
+    for (const candidate of fallbackCandidates.slice(0, 3)) {
+      const retryRes = await attempt(candidate);
+      if (retryRes.ok) {
+        return (await retryRes.json()) as Record<string, unknown>;
+      }
+      res = retryRes;
+      if (retryRes.status !== 404) break;
+    }
+  }
+
+  if (!res.ok) {
+    const errText = await res.text();
+    throw new Error(`Gemini API (${res.status}): ${errText.slice(0, 260)}`);
+  }
+
+  return (await res.json()) as Record<string, unknown>;
 }
 
 export interface TranscribeOptions {
@@ -271,40 +391,25 @@ Rules:
 - Transcribe faithfully without summarizing or omitting details, numbers, dates, names, or action items.
 - Do NOT add intro/outro text like "Here is the transcript". Output ONLY the transcript text.`;
 
-  const res = await fetch(
-    `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
-      options.model,
-    )}:generateContent?key=${encodeURIComponent(options.apiKey.trim())}`,
-    {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        contents: [
+  const data = (await callGeminiWithFallback(options.model, options.apiKey, {
+    contents: [
+      {
+        parts: [
+          { text: prompt },
           {
-            parts: [
-              { text: prompt },
-              {
-                inline_data: {
-                  mime_type: mimeType,
-                  data: base64,
-                },
-              },
-            ],
+            inline_data: {
+              mime_type: mimeType,
+              data: base64,
+            },
           },
         ],
-        generationConfig: {
-          temperature: 0.1,
-        },
-      }),
+      },
+    ],
+    generationConfig: {
+      temperature: 0.1,
     },
-  );
+  })) as { candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }> };
 
-  if (!res.ok) {
-    const errText = await res.text();
-    throw new Error(`Gemini API (${res.status}): ${errText.slice(0, 220)}`);
-  }
-
-  const data = await res.json();
   let text: string = data?.candidates?.[0]?.content?.parts?.[0]?.text || '';
   text = text.trim();
 
@@ -511,28 +616,14 @@ ${transcript.slice(0, 120000)}`;
   let rawJsonText = '';
 
   if (provider === 'gemini') {
-    const geminiModel = model.startsWith('gemini') ? model : 'gemini-2.5-flash';
-    const res = await fetch(
-      `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
-        geminiModel,
-      )}:generateContent?key=${encodeURIComponent(apiKey.trim())}`,
-      {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          contents: [{ parts: [{ text: `${systemPrompt}\n\n${userPrompt}` }] }],
-          generationConfig: {
-            temperature: 0.2,
-            responseMimeType: 'application/json',
-          },
-        }),
+    const geminiModel = model.startsWith('gemini') ? model : 'gemini-3.5-flash-lite';
+    const data = (await callGeminiWithFallback(geminiModel, apiKey, {
+      contents: [{ parts: [{ text: `${systemPrompt}\n\n${userPrompt}` }] }],
+      generationConfig: {
+        temperature: 0.2,
+        responseMimeType: 'application/json',
       },
-    );
-    if (!res.ok) {
-      const errText = await res.text();
-      throw new Error(`Gemini API (${res.status}): ${errText.slice(0, 220)}`);
-    }
-    const data = await res.json();
+    })) as { candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }> };
     rawJsonText = data?.candidates?.[0]?.content?.parts?.[0]?.text || '{}';
   } else {
     const endpoint =
