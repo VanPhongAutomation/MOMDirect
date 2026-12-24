@@ -8,6 +8,7 @@ import {
   FolderKanban,
   Search,
   Sparkles,
+  Trash2,
   User,
   X,
 } from 'lucide-react';
@@ -22,6 +23,7 @@ interface MomListPanelProps {
   selectedMomId: string | null;
   onSelectMom: (id: string) => void;
   onCreateFromTemplate: (template: MOMTemplate) => void;
+  onOpenBulkDelete: () => void;
   lang: AppLanguage;
 }
 
@@ -31,6 +33,7 @@ export const MomListPanel: React.FC<MomListPanelProps> = ({
   selectedMomId,
   onSelectMom,
   onCreateFromTemplate,
+  onOpenBulkDelete,
   lang,
 }) => {
   const t = getTranslations(lang);
@@ -114,9 +117,18 @@ export const MomListPanel: React.FC<MomListPanelProps> = ({
                 ? 'bg-blue-50 border-blue-200 text-blue-700'
                 : 'bg-slate-50 border-slate-200 text-slate-600 hover:bg-slate-100'
             }`}
-            title="Filters"
+            title={lang === 'vi' ? 'Bộ lọc danh sách' : 'Filter list'}
           >
             <Filter className="w-4 h-4" />
+          </button>
+          <button
+            type="button"
+            disabled={moms.length === 0}
+            onClick={onOpenBulkDelete}
+            className="p-1.5 rounded-lg border border-slate-200 bg-slate-50 text-slate-500 hover:bg-rose-50 hover:border-rose-200 hover:text-rose-600 disabled:opacity-40 text-xs transition cursor-pointer"
+            title={lang === 'vi' ? 'Xóa nhanh MOM theo bộ lọc' : 'Bulk delete MOMs by filter'}
+          >
+            <Trash2 className="w-4 h-4" />
           </button>
         </div>
 

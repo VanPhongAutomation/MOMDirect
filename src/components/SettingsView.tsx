@@ -34,6 +34,7 @@ interface SettingsViewProps {
   onUpdateSettings: (patch: Partial<BrandSettings>) => void;
   onOpenBackupModal: () => void;
   onOpenRestoreModal: () => void;
+  onOpenBulkDeleteModal: () => void;
   onExportFullBackup: () => Promise<void>;
   onLoadSampleData: () => Promise<void>;
   onClearAllData: () => Promise<void>;
@@ -45,6 +46,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   onUpdateSettings,
   onOpenBackupModal,
   onOpenRestoreModal,
+  onOpenBulkDeleteModal,
   onExportFullBackup,
   onLoadSampleData,
   onClearAllData,
@@ -397,6 +399,15 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               >
                 <RefreshCw className="w-3.5 h-3.5" />
                 {t.settings.resetSample}
+              </button>
+
+              <button
+                type="button"
+                onClick={onOpenBulkDeleteModal}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-amber-300 bg-amber-50 hover:bg-amber-100 text-amber-800 text-xs font-semibold cursor-pointer"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+                {lang === 'vi' ? 'Xóa MOM theo bộ lọc' : 'Bulk Delete MOMs'}
               </button>
 
               <button

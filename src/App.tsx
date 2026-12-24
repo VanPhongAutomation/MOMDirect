@@ -3,6 +3,7 @@ import { CheckCircle2, FileText } from 'lucide-react';
 import { ActionTrackerView } from './components/ActionTrackerView';
 import { AudioTranscriptPanel } from './components/AudioTranscriptPanel';
 import { BackupRestoreModal, type BackupRestoreTab } from './components/BackupRestoreModal';
+import { BulkDeleteMomsModal } from './components/BulkDeleteMomsModal';
 import { ContactsView } from './components/ContactsView';
 import { MomEditor } from './components/MomEditor';
 import { MomListPanel } from './components/MomListPanel';
@@ -22,6 +23,7 @@ import {
   db,
   DEFAULT_SETTINGS,
   deleteMomCascade,
+  deleteMomsBulkCascade,
   exportFullBackup,
   exportSingleMomJson,
   formatMomCode,
@@ -72,6 +74,7 @@ export default function App() {
     open: false,
     tab: 'backup',
   });
+  const [isBulkDeleteOpen, setIsBulkDeleteOpen] = useState(false);
   const [translationUndoSnapshot, setTranslationUndoSnapshot] = useState<{
     mom: MOM;
     attendees: Attendee[];
@@ -253,6 +256,16 @@ export default function App() {
     await deleteMomCascade(selectedMom.id);
     await reloadAllFromDb(null);
     showToast(lang === 'vi' ? 'Đã xóa biên bản' : 'MOM deleted');
+  };
+
+  const handleBulkDeleteMoms = async (momIds: string[]) => {
+    const count = await deleteMomsBulkCascade(momIds);
+    await reloadAllFromDb(null);
+    showToast(
+      lang === 'vi'
+        ? `Đã xóa thành công ${count} biên bản MOM!`
+        : `Deleted ${count} MOM(s) successfully!`,
+    );
   };
 
   const handleDuplicateMom = async () => {
@@ -898,6 +911,7 @@ export default function App() {
                 selectedMomId={selectedMomId}
                 onSelectMom={setSelectedMomId}
                 onCreateFromTemplate={handleCreateFromTemplate}
+                onOpenBulkDelete={() => setIsBulkDeleteOpen(true)}
                 lang={lang}
               />
             )}
@@ -995,6 +1009,7 @@ export default function App() {
             onUpdateSettings={handleUpdateSettings}
             onOpenBackupModal={() => setBackupModal({ open: true, tab: 'backup' })}
             onOpenRestoreModal={() => setBackupModal({ open: true, tab: 'restore' })}
+            onOpenBulkDeleteModal={() => setIsBulkDeleteOpen(true)}
             onExportFullBackup={handleExportBackup}
             onLoadSampleData={handleLoadSampleData}
             onClearAllData={handleClearAllData}
@@ -1070,6 +1085,16 @@ export default function App() {
         onRestored={handleSelectiveRestored}
         onExportedToast={showToast}
         onClose={() => setBackupModal((prev) => ({ ...prev, open: false }))}
+        lang={lang}
+      />
+
+      <BulkDeleteMomsModal
+        isOpen={isBulkDeleteOpen}
+        moms={moms}
+        matters={matters}
+        onDeleteSelected={handleBulkDeleteMoms}
+        onExportedArchiveToast={showToast}
+        onClose={() => setIsBulkDeleteOpen(false)}
         lang={lang}
       />
 

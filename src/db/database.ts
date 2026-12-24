@@ -410,6 +410,41 @@ export async function deleteMomCascade(momId: string): Promise<void> {
   });
 }
 
+export async function deleteMomsBulkCascade(momIds: string[]): Promise<number> {
+  if (momIds.length === 0) return 0;
+  await db.transaction('rw', [db.moms, db.attendees, db.matters], async () => {
+    await db.attendees.where('momId').anyOf(momIds).delete();
+    await db.matters.where('momId').anyOf(momIds).delete();
+    await db.moms.bulkDelete(momIds);
+  });
+  return momIds.length;
+}
+
+export async function exportMomsByIdsJson(momIds: string[]): Promise<string> {
+  const idSet = new Set(momIds);
+  const [allMoms, allAttendees, allMatters] = await Promise.all([
+    db.moms.toArray(),
+    db.attendees.toArray(),
+    db.matters.toArray(),
+  ]);
+  const moms = allMoms.filter((m) => idSet.has(m.id));
+  const attendees = allAttendees.filter((a) => idSet.has(a.momId));
+  const matters = allMatters.filter((mt) => idSet.has(mt.momId));
+  const projects = Array.from(new Set(moms.map((m) => normalizeProjectKey(m.project))));
+  return JSON.stringify(
+    {
+      app: 'MOM Direct',
+      type: 'MOM_DIRECT_BACKUP',
+      version: 2,
+      exportedAt: new Date().toISOString(),
+      sections: { moms: true, projects, contacts: false, settings: false },
+      data: { moms, attendees, matters },
+    },
+    null,
+    2,
+  );
+}
+
 export interface SelectiveBackupOptions {
   includeMoms: boolean;
   selectedProjects: string[];
