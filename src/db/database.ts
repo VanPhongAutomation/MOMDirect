@@ -410,6 +410,168 @@ export async function deleteMomCascade(momId: string): Promise<void> {
   });
 }
 
+export interface SelectiveBackupOptions {
+  includeMoms: boolean;
+  selectedProjects: string[];
+  includeContacts: boolean;
+  includeSettings: boolean;
+}
+
+export interface BackupProjectSummary {
+  project: string;
+  momCount: number;
+  matterCount: number;
+}
+
+export interface ParsedBackupPreview {
+  kind: 'single' | 'backup';
+  exportedAt?: string;
+  moms: MOM[];
+  attendees: Attendee[];
+  matters: Matter[];
+  contacts: Contact[];
+  ccLists: CCEntry[];
+  settings: BrandSettings[];
+  hasMoms: boolean;
+  hasContacts: boolean;
+  hasSettings: boolean;
+  projects: BackupProjectSummary[];
+}
+
+export interface SelectiveRestoreOptions {
+  restoreMoms: boolean;
+  selectedProjects: string[];
+  momStrategy: 'merge' | 'replace_projects' | 'replace_all';
+  restoreContacts: boolean;
+  contactStrategy: 'merge' | 'replace';
+  restoreSettings: boolean;
+}
+
+export interface SelectiveRestoreResult {
+  restoredMomCount: number;
+  restoredContactCount: number;
+  restoredCcCount: number;
+  restoredSettings: boolean;
+  firstMomId: string | null;
+}
+
+export function normalizeProjectKey(project?: string): string {
+  const trimmed = (project || '').trim();
+  return trimmed || 'Uncategorized';
+}
+
+export async function exportSelectiveBackup(options: SelectiveBackupOptions): Promise<{
+  json: string;
+  suggestedFileName: string;
+  stats: { momCount: number; contactCount: number; ccCount: number; hasSettings: boolean };
+}> {
+  const [allMoms, allAttendees, allMatters, allContacts, allCcLists, allSettings] =
+    await Promise.all([
+      db.moms.toArray(),
+      db.attendees.toArray(),
+      db.matters.toArray(),
+      db.contacts.toArray(),
+      db.ccLists.toArray(),
+      db.settings.toArray(),
+    ]);
+
+  let moms: MOM[] = [];
+  let attendees: Attendee[] = [];
+  let matters: Matter[] = [];
+
+  if (options.includeMoms) {
+    const projectSet = new Set(options.selectedProjects.map((p) => normalizeProjectKey(p)));
+    moms = allMoms.filter((m) => projectSet.has(normalizeProjectKey(m.project)));
+    const momIds = new Set(moms.map((m) => m.id));
+    attendees = allAttendees.filter((a) => momIds.has(a.momId));
+    matters = allMatters.filter((mt) => momIds.has(mt.momId));
+  }
+
+  const contacts = options.includeContacts ? allContacts : [];
+  const ccLists = options.includeContacts ? allCcLists : [];
+  const settings = options.includeSettings ? allSettings : [];
+
+  const payload: {
+    app: string;
+    type: string;
+    version: number;
+    exportedAt: string;
+    sections: {
+      moms: boolean;
+      projects: string[];
+      contacts: boolean;
+      settings: boolean;
+    };
+    data: {
+      moms?: MOM[];
+      attendees?: Attendee[];
+      matters?: Matter[];
+      contacts?: Contact[];
+      ccLists?: CCEntry[];
+      settings?: BrandSettings[];
+    };
+  } = {
+    app: 'MOM Direct',
+    type: 'MOM_DIRECT_BACKUP',
+    version: 2,
+    exportedAt: new Date().toISOString(),
+    sections: {
+      moms: options.includeMoms,
+      projects: options.includeMoms ? options.selectedProjects : [],
+      contacts: options.includeContacts,
+      settings: options.includeSettings,
+    },
+    data: {},
+  };
+
+  if (options.includeMoms) {
+    payload.data.moms = moms;
+    payload.data.attendees = attendees;
+    payload.data.matters = matters;
+  }
+  if (options.includeContacts) {
+    payload.data.contacts = contacts;
+    payload.data.ccLists = ccLists;
+  }
+  if (options.includeSettings) {
+    payload.data.settings = settings;
+  }
+
+  const dateTag = new Date().toISOString().slice(0, 10);
+  const allProjectKeys = Array.from(new Set(allMoms.map((m) => normalizeProjectKey(m.project))));
+  const isAllProjects =
+    options.includeMoms &&
+    allProjectKeys.length > 0 &&
+    allProjectKeys.every((p) => options.selectedProjects.includes(p));
+
+  let fileSuffix = 'CustomBackup';
+  if (options.includeMoms && isAllProjects && options.includeContacts && options.includeSettings) {
+    fileSuffix = 'FullBackup';
+  } else if (options.includeMoms && !options.includeContacts && !options.includeSettings) {
+    if (options.selectedProjects.length === 1) {
+      const safeProj = options.selectedProjects[0].replace(/[\\/:*?"<>|\s]+/g, '_');
+      fileSuffix = `Project-${safeProj}`;
+    } else {
+      fileSuffix = `Projects-${options.selectedProjects.length}`;
+    }
+  } else if (!options.includeMoms && options.includeContacts && !options.includeSettings) {
+    fileSuffix = 'Contacts';
+  } else if (!options.includeMoms && !options.includeContacts && options.includeSettings) {
+    fileSuffix = 'BrandingSettings';
+  }
+
+  return {
+    json: JSON.stringify(payload, null, 2),
+    suggestedFileName: `MOM-Direct-${fileSuffix}-${dateTag}.json`,
+    stats: {
+      momCount: moms.length,
+      contactCount: contacts.length,
+      ccCount: ccLists.length,
+      hasSettings: settings.length > 0,
+    },
+  };
+}
+
 export async function exportFullBackup(): Promise<string> {
   const [moms, attendees, matters, contacts, ccLists, settings] = await Promise.all([
     db.moms.toArray(),
@@ -419,17 +581,198 @@ export async function exportFullBackup(): Promise<string> {
     db.ccLists.toArray(),
     db.settings.toArray(),
   ]);
+  const projects = Array.from(new Set(moms.map((m) => normalizeProjectKey(m.project))));
   return JSON.stringify(
     {
       app: 'MOM Direct',
       type: 'MOM_DIRECT_BACKUP',
-      version: 1,
+      version: 2,
       exportedAt: new Date().toISOString(),
+      sections: { moms: true, projects, contacts: true, settings: true },
       data: { moms, attendees, matters, contacts, ccLists, settings },
     },
     null,
     2,
   );
+}
+
+export function inspectBackupJson(jsonText: string): ParsedBackupPreview {
+  const parsed = JSON.parse(jsonText);
+  const data = parsed?.data ?? parsed;
+
+  // Case 1: Single MOM JSON file
+  if (
+    parsed?.type === 'MOM_DIRECT_SINGLE' ||
+    (data?.mom && typeof data.mom === 'object' && !Array.isArray(data.moms))
+  ) {
+    const mom: MOM = data.mom;
+    const attendees: Attendee[] = Array.isArray(data.attendees) ? data.attendees : [];
+    const matters: Matter[] = Array.isArray(data.matters) ? data.matters : [];
+    const proj = normalizeProjectKey(mom.project);
+    return {
+      kind: 'single',
+      exportedAt: parsed?.exportedAt,
+      moms: [mom],
+      attendees,
+      matters,
+      contacts: [],
+      ccLists: [],
+      settings: [],
+      hasMoms: true,
+      hasContacts: false,
+      hasSettings: false,
+      projects: [{ project: proj, momCount: 1, matterCount: matters.length }],
+    };
+  }
+
+  if (!data || typeof data !== 'object') {
+    throw new Error('Invalid MOM Direct JSON file format');
+  }
+
+  const sections = parsed?.sections;
+  const moms: MOM[] = Array.isArray(data.moms) ? data.moms : [];
+  const attendees: Attendee[] = Array.isArray(data.attendees) ? data.attendees : [];
+  const matters: Matter[] = Array.isArray(data.matters) ? data.matters : [];
+  const contacts: Contact[] = Array.isArray(data.contacts) ? data.contacts : [];
+  const ccLists: CCEntry[] = Array.isArray(data.ccLists) ? data.ccLists : [];
+  const settings: BrandSettings[] = Array.isArray(data.settings)
+    ? data.settings
+    : data.settings && typeof data.settings === 'object'
+      ? [data.settings as BrandSettings]
+      : [];
+
+  const hasMoms = sections ? Boolean(sections.moms) && moms.length > 0 : moms.length > 0;
+  const hasContacts = sections
+    ? Boolean(sections.contacts) && (contacts.length > 0 || ccLists.length > 0)
+    : contacts.length > 0 || ccLists.length > 0;
+  const hasSettings = sections
+    ? Boolean(sections.settings) && settings.length > 0
+    : settings.length > 0;
+
+  if (!hasMoms && !hasContacts && !hasSettings) {
+    throw new Error('File JSON không chứa dữ liệu MOM, Contacts hoặc Settings hợp lệ.');
+  }
+
+  // Group moms by project code
+  const matterCountByMom = new Map<string, number>();
+  for (const mt of matters) {
+    matterCountByMom.set(mt.momId, (matterCountByMom.get(mt.momId) || 0) + 1);
+  }
+  const projMap = new Map<string, BackupProjectSummary>();
+  for (const m of moms) {
+    const key = normalizeProjectKey(m.project);
+    const curr = projMap.get(key) || { project: key, momCount: 0, matterCount: 0 };
+    curr.momCount += 1;
+    curr.matterCount += matterCountByMom.get(m.id) || 0;
+    projMap.set(key, curr);
+  }
+  const projects = Array.from(projMap.values()).sort((a, b) => a.project.localeCompare(b.project));
+
+  return {
+    kind: 'backup',
+    exportedAt: parsed?.exportedAt,
+    moms,
+    attendees,
+    matters,
+    contacts,
+    ccLists,
+    settings,
+    hasMoms,
+    hasContacts,
+    hasSettings,
+    projects,
+  };
+}
+
+export async function restoreSelectiveBackup(
+  preview: ParsedBackupPreview,
+  options: SelectiveRestoreOptions,
+): Promise<SelectiveRestoreResult> {
+  let restoredMomCount = 0;
+  let restoredContactCount = 0;
+  let restoredCcCount = 0;
+  let restoredSettings = false;
+  let firstMomId: string | null = null;
+
+  await db.transaction(
+    'rw',
+    [db.moms, db.attendees, db.matters, db.contacts, db.ccLists, db.settings],
+    async () => {
+      // 1. Restore selected MOM projects
+      if (options.restoreMoms && preview.hasMoms) {
+        const selectedProjSet = new Set(
+          options.selectedProjects.map((p) => normalizeProjectKey(p)),
+        );
+        const targetMoms = preview.moms.filter((m) =>
+          selectedProjSet.has(normalizeProjectKey(m.project)),
+        );
+
+        if (options.momStrategy === 'replace_all') {
+          await Promise.all([db.moms.clear(), db.attendees.clear(), db.matters.clear()]);
+        } else if (options.momStrategy === 'replace_projects' && selectedProjSet.size > 0) {
+          const existingMoms = await db.moms.toArray();
+          const toDeleteIds = existingMoms
+            .filter((m) => selectedProjSet.has(normalizeProjectKey(m.project)))
+            .map((m) => m.id);
+          if (toDeleteIds.length > 0) {
+            await db.attendees.where('momId').anyOf(toDeleteIds).delete();
+            await db.matters.where('momId').anyOf(toDeleteIds).delete();
+            await db.moms.bulkDelete(toDeleteIds);
+          }
+        }
+
+        const targetMomIds = new Set(targetMoms.map((m) => m.id));
+        const targetAttendees = preview.attendees.filter((a) => targetMomIds.has(a.momId));
+        const targetMatters = preview.matters
+          .filter((mt) => targetMomIds.has(mt.momId))
+          .map((mt) => ({ ...mt, photos: Array.isArray(mt.photos) ? mt.photos : [] }));
+
+        if (targetMoms.length > 0) {
+          // If merging existing MOM ids, clear their old attendees/matters first to avoid orphan duplicates
+          if (options.momStrategy === 'merge') {
+            const incomingIds = targetMoms.map((m) => m.id);
+            await db.attendees.where('momId').anyOf(incomingIds).delete();
+            await db.matters.where('momId').anyOf(incomingIds).delete();
+          }
+          await db.moms.bulkPut(targetMoms);
+          if (targetAttendees.length) await db.attendees.bulkPut(targetAttendees);
+          if (targetMatters.length) await db.matters.bulkPut(targetMatters);
+          restoredMomCount = targetMoms.length;
+          firstMomId = targetMoms[0].id;
+        }
+      }
+
+      // 2. Restore Contacts & CC Lists
+      if (options.restoreContacts && preview.hasContacts) {
+        if (options.contactStrategy === 'replace') {
+          await Promise.all([db.contacts.clear(), db.ccLists.clear()]);
+        }
+        if (preview.contacts.length > 0) {
+          await db.contacts.bulkPut(preview.contacts);
+          restoredContactCount = preview.contacts.length;
+        }
+        if (preview.ccLists.length > 0) {
+          await db.ccLists.bulkPut(preview.ccLists);
+          restoredCcCount = preview.ccLists.length;
+        }
+      }
+
+      // 3. Restore Branding & Settings
+      if (options.restoreSettings && preview.hasSettings && preview.settings.length > 0) {
+        const incoming = { ...DEFAULT_SETTINGS, ...preview.settings[0], id: 'default' };
+        await db.settings.put(incoming);
+        restoredSettings = true;
+      }
+    },
+  );
+
+  return {
+    restoredMomCount,
+    restoredContactCount,
+    restoredCcCount,
+    restoredSettings,
+    firstMomId,
+  };
 }
 
 export async function exportSingleMomJson(momId: string): Promise<string> {

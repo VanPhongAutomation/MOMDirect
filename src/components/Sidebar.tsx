@@ -1,4 +1,4 @@
-import React, { useRef } from 'react';
+import React from 'react';
 import {
   CheckSquare,
   Download,
@@ -23,8 +23,8 @@ interface SidebarProps {
   openActionsCount: number;
   overdueCount: number;
   momCount: number;
-  onQuickExportJson: () => void;
-  onQuickImportJson: (jsonText: string) => void;
+  onOpenBackupModal: () => void;
+  onOpenRestoreModal: () => void;
 }
 
 export const Sidebar: React.FC<SidebarProps> = ({
@@ -37,11 +37,10 @@ export const Sidebar: React.FC<SidebarProps> = ({
   openActionsCount,
   overdueCount,
   momCount,
-  onQuickExportJson,
-  onQuickImportJson,
+  onOpenBackupModal,
+  onOpenRestoreModal,
 }) => {
   const t = getTranslations(lang);
-  const fileInputRef = useRef<HTMLInputElement>(null);
 
   const navItems: Array<{
     id: NavTab;
@@ -135,38 +134,24 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
       {/* Footer: Quick JSON Backup/Import, Language switcher & local indicator */}
       <div className="p-3 border-t border-slate-800 space-y-2">
-        <input
-          ref={fileInputRef}
-          type="file"
-          accept="application/json,.json"
-          className="hidden"
-          onChange={async (e) => {
-            const f = e.target.files?.[0];
-            if (f) {
-              const text = await f.text();
-              onQuickImportJson(text);
-            }
-            e.target.value = '';
-          }}
-        />
         <div className="grid grid-cols-2 gap-1.5">
           <button
             type="button"
-            onClick={onQuickExportJson}
-            title={lang === 'vi' ? 'Xuất toàn bộ dữ liệu ra file .json' : 'Export full backup .json'}
+            onClick={onOpenBackupModal}
+            title={lang === 'vi' ? 'Sao lưu tùy chọn ra file .json (Dự án / Contacts / Settings)' : 'Selective Backup to .json'}
             className="flex items-center justify-center gap-1.5 px-2 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-[11px] font-semibold text-slate-200 transition cursor-pointer"
           >
             <Download className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
-            <span className="truncate">{lang === 'vi' ? 'Lưu JSON' : 'Save JSON'}</span>
+            <span className="truncate">{lang === 'vi' ? 'Lưu JSON' : 'Backup'}</span>
           </button>
           <button
             type="button"
-            onClick={() => fileInputRef.current?.click()}
-            title={lang === 'vi' ? 'Nhập file .json (1 MOM hoặc bản sao lưu) để xem ngay' : 'Import .json file to inspect/restore'}
+            onClick={onOpenRestoreModal}
+            title={lang === 'vi' ? 'Khôi phục tùy chọn từ file .json' : 'Selective Restore from .json'}
             className="flex items-center justify-center gap-1.5 px-2 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-[11px] font-semibold text-slate-200 transition cursor-pointer"
           >
             <Upload className="w-3.5 h-3.5 text-sky-400 shrink-0" />
-            <span className="truncate">{lang === 'vi' ? 'Mở JSON' : 'Open JSON'}</span>
+            <span className="truncate">{lang === 'vi' ? 'Mở JSON' : 'Restore'}</span>
           </button>
         </div>
 

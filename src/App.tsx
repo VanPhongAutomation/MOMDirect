@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { CheckCircle2, FileText } from 'lucide-react';
 import { ActionTrackerView } from './components/ActionTrackerView';
 import { AudioTranscriptPanel } from './components/AudioTranscriptPanel';
+import { BackupRestoreModal, type BackupRestoreTab } from './components/BackupRestoreModal';
 import { ContactsView } from './components/ContactsView';
 import { MomEditor } from './components/MomEditor';
 import { MomListPanel } from './components/MomListPanel';
@@ -25,9 +26,8 @@ import {
   exportSingleMomJson,
   formatMomCode,
   generateId,
-  importFullBackup,
-  importJsonSmart,
   loadSampleDataset,
+  type SelectiveRestoreResult,
   seedInitialDataIfEmpty,
 } from './db/database';
 import { getTranslations } from './i18n/translations';
@@ -68,6 +68,10 @@ export default function App() {
   const [isShareOpen, setIsShareOpen] = useState(false);
   const [isTranslateOpen, setIsTranslateOpen] = useState(false);
   const [isAudioPanelOpen, setIsAudioPanelOpen] = useState(false);
+  const [backupModal, setBackupModal] = useState<{ open: boolean; tab: BackupRestoreTab }>({
+    open: false,
+    tab: 'backup',
+  });
   const [translationUndoSnapshot, setTranslationUndoSnapshot] = useState<{
     mom: MOM;
     attendees: Attendee[];
@@ -717,32 +721,22 @@ export default function App() {
     showToast(lang === 'vi' ? `Đã xuất ${safeCode}.json` : `Exported ${safeCode}.json`);
   };
 
-  const handleQuickImportJson = async (jsonText: string) => {
-    try {
-      const result = await importJsonSmart(jsonText, 'merge');
-      await reloadAllFromDb(result.momId);
+  const handleSelectiveRestored = async (result: SelectiveRestoreResult) => {
+    await reloadAllFromDb(result.firstMomId);
+    if (result.restoredMomCount > 0) {
       setActiveTab('workspace');
-      if (result.kind === 'single') {
-        showToast(
-          lang === 'vi'
-            ? 'Đã nhập & mở biên bản từ file .JSON!'
-            : 'Imported & opened MOM from .JSON!',
-        );
-      } else {
-        showToast(
-          lang === 'vi'
-            ? `Đã nhập ${result.momCount} biên bản từ file sao lưu .JSON!`
-            : `Imported ${result.momCount} MOM(s) from .JSON backup!`,
-        );
-      }
-    } catch (err) {
-      alert(err instanceof Error ? err.message : 'Invalid JSON file');
     }
-  };
-
-  const handleImportBackup = async (jsonText: string) => {
-    const result = await importFullBackup(jsonText);
-    await reloadAllFromDb(result.momId);
+    const parts: string[] = [];
+    if (result.restoredMomCount > 0) parts.push(`${result.restoredMomCount} MOM`);
+    if (result.restoredContactCount > 0 || result.restoredCcCount > 0) {
+      parts.push(`${result.restoredContactCount} Contacts`);
+    }
+    if (result.restoredSettings) parts.push('Branding & Settings');
+    showToast(
+      lang === 'vi'
+        ? `Đã khôi phục thành công: ${parts.join(', ')}`
+        : `Restored successfully: ${parts.join(', ')}`,
+    );
   };
 
   const handleLoadSampleData = async () => {
@@ -890,8 +884,8 @@ export default function App() {
         openActionsCount={openActionsCount}
         overdueCount={overdueCount}
         momCount={moms.length}
-        onQuickExportJson={() => void handleExportBackup()}
-        onQuickImportJson={(text) => void handleQuickImportJson(text)}
+        onOpenBackupModal={() => setBackupModal({ open: true, tab: 'backup' })}
+        onOpenRestoreModal={() => setBackupModal({ open: true, tab: 'restore' })}
       />
 
       <main className="flex-1 flex min-w-0 h-full overflow-hidden">
@@ -999,8 +993,9 @@ export default function App() {
           <SettingsView
             settings={settings}
             onUpdateSettings={handleUpdateSettings}
-            onExportBackup={handleExportBackup}
-            onImportBackup={handleImportBackup}
+            onOpenBackupModal={() => setBackupModal({ open: true, tab: 'backup' })}
+            onOpenRestoreModal={() => setBackupModal({ open: true, tab: 'restore' })}
+            onExportFullBackup={handleExportBackup}
             onLoadSampleData={handleLoadSampleData}
             onClearAllData={handleClearAllData}
             lang={lang}
@@ -1062,6 +1057,21 @@ export default function App() {
           />
         </>
       )}
+
+      {/* Global Selective Backup & Restore Modal */}
+      <BackupRestoreModal
+        isOpen={backupModal.open}
+        initialTab={backupModal.tab}
+        moms={moms}
+        matters={matters}
+        contacts={contacts}
+        ccLists={ccLists}
+        settings={settings}
+        onRestored={handleSelectiveRestored}
+        onExportedToast={showToast}
+        onClose={() => setBackupModal((prev) => ({ ...prev, open: false }))}
+        lang={lang}
+      />
 
       {/* Toast Notification */}
       {toast && (

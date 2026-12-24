@@ -32,8 +32,9 @@ import { optimizeImageFile } from '../utils/imageUtils';
 interface SettingsViewProps {
   settings: BrandSettings;
   onUpdateSettings: (patch: Partial<BrandSettings>) => void;
-  onExportBackup: () => Promise<void>;
-  onImportBackup: (jsonText: string) => Promise<void>;
+  onOpenBackupModal: () => void;
+  onOpenRestoreModal: () => void;
+  onExportFullBackup: () => Promise<void>;
   onLoadSampleData: () => Promise<void>;
   onClearAllData: () => Promise<void>;
   lang: AppLanguage;
@@ -42,15 +43,15 @@ interface SettingsViewProps {
 export const SettingsView: React.FC<SettingsViewProps> = ({
   settings,
   onUpdateSettings,
-  onExportBackup,
-  onImportBackup,
+  onOpenBackupModal,
+  onOpenRestoreModal,
+  onExportFullBackup,
   onLoadSampleData,
   onClearAllData,
   lang,
 }) => {
   const t = getTranslations(lang);
   const logoInputRef = useRef<HTMLInputElement>(null);
-  const backupInputRef = useRef<HTMLInputElement>(null);
   const [savedNotice, setSavedNotice] = useState(false);
   const [apiKeys, setApiKeys] = useState<Record<AudioAiProvider, string>>(() => ({
     gemini: getSavedApiKey('gemini'),
@@ -82,16 +83,6 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const handleLogoUpload = async (file: File) => {
     const dataUrl = await optimizeImageFile(file, 400, 400, 0.92, true);
     handlePatch({ logoDataUrl: dataUrl });
-  };
-
-  const handleRestoreFile = async (file: File) => {
-    const text = await file.text();
-    try {
-      await onImportBackup(text);
-      alert(lang === 'vi' ? 'Khôi phục dữ liệu thành công!' : 'Backup restored successfully!');
-    } catch (err) {
-      alert(err instanceof Error ? err.message : 'Invalid JSON backup');
-    }
   };
 
   return (
@@ -366,41 +357,43 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             {t.settings.dataSec}
           </div>
           <div className="p-5 space-y-4">
-            <p className="text-xs text-slate-600 leading-relaxed">{t.settings.dataDesc}</p>
+            <p className="text-xs text-slate-600 leading-relaxed">
+              {lang === 'vi'
+                ? 'Hỗ trợ sao lưu và khôi phục riêng từng phần: (1) MOM theo từng mã dự án, (2) Danh bạ Contacts & CC, (3) Branding & Settings — hoặc xuất nhanh bản sao lưu toàn bộ.'
+                : 'Selectively back up or restore (1) MOMs by project code, (2) Contacts & CC lists, and (3) Branding & Settings — or export a full backup.'}
+            </p>
             <div className="flex flex-wrap items-center gap-2.5">
               <button
                 type="button"
-                onClick={onExportBackup}
-                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-blue-700 hover:bg-blue-800 text-white text-xs font-bold cursor-pointer"
+                onClick={onOpenBackupModal}
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-blue-700 hover:bg-blue-800 text-white text-xs font-bold shadow-xs cursor-pointer"
               >
                 <Download className="w-3.5 h-3.5" />
-                {t.settings.backupJson}
+                {lang === 'vi' ? 'Sao lưu tùy chọn (.JSON)' : 'Selective Backup (.JSON)'}
               </button>
 
-              <input
-                ref={backupInputRef}
-                type="file"
-                accept="application/json,.json"
-                className="hidden"
-                onChange={(e) => {
-                  const f = e.target.files?.[0];
-                  if (f) void handleRestoreFile(f);
-                  e.target.value = '';
-                }}
-              />
               <button
                 type="button"
-                onClick={() => backupInputRef.current?.click()}
-                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-slate-800 text-xs font-semibold cursor-pointer"
+                onClick={onOpenRestoreModal}
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-xs cursor-pointer"
               >
                 <Upload className="w-3.5 h-3.5" />
-                {t.settings.restoreJson}
+                {lang === 'vi' ? 'Khôi phục tùy chọn (.JSON)' : 'Selective Restore (.JSON)'}
+              </button>
+
+              <button
+                type="button"
+                onClick={() => void onExportFullBackup()}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-slate-800 text-xs font-semibold cursor-pointer"
+              >
+                <Download className="w-3.5 h-3.5 text-slate-500" />
+                {lang === 'vi' ? 'Backup nhanh toàn bộ' : 'Quick Full Backup'}
               </button>
 
               <button
                 type="button"
                 onClick={onLoadSampleData}
-                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-slate-800 text-xs font-semibold cursor-pointer"
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-slate-800 text-xs font-semibold cursor-pointer"
               >
                 <RefreshCw className="w-3.5 h-3.5" />
                 {t.settings.resetSample}
@@ -419,7 +412,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                     void onClearAllData();
                   }
                 }}
-                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg border border-rose-200 bg-rose-50 hover:bg-rose-100 text-rose-700 text-xs font-semibold cursor-pointer"
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-rose-200 bg-rose-50 hover:bg-rose-100 text-rose-700 text-xs font-semibold cursor-pointer"
               >
                 <Trash2 className="w-3.5 h-3.5" />
                 {t.settings.clearAll}
