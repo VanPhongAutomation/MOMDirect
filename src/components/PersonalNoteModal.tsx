@@ -6,7 +6,6 @@ import {
   CalendarRange,
   Check,
   CheckSquare,
-  Clock,
   FileText,
   Pin,
   Plus,
@@ -26,6 +25,7 @@ import {
 } from '../types/mom';
 import { richTextToPlain } from '../utils/richText';
 import { RichTextEditor } from './RichTextEditor';
+import { TimePickerPopover } from './TimePickerPopover';
 
 interface PersonalNoteModalProps {
   isOpen: boolean;
@@ -298,7 +298,7 @@ export const PersonalNoteModal: React.FC<PersonalNoteModalProps> = ({
           e.preventDefault();
           void commitSave();
         }}
-        className="relative bg-white rounded-2xl shadow-2xl border border-slate-200 max-w-5xl w-[95vw] h-[89vh] max-h-[880px] flex flex-col overflow-hidden"
+        className="relative bg-white rounded-2xl shadow-2xl border border-slate-200 max-w-6xl w-[96vw] h-[92vh] max-h-[920px] flex flex-col overflow-hidden"
       >
         {/* Header */}
         <div className="px-6 py-3.5 border-b border-slate-200 bg-slate-50 flex flex-wrap items-center justify-between gap-3 shrink-0">
@@ -440,39 +440,17 @@ export const PersonalNoteModal: React.FC<PersonalNoteModalProps> = ({
                 </div>
               </div>
 
-              {/* Add Checklist Item Input + Optional Time Picker */}
-              <div className="flex flex-wrap sm:flex-nowrap items-center gap-1.5">
-                <div
-                  className={`relative flex items-center rounded-lg border bg-white transition shrink-0 ${
-                    newTaskTime
-                      ? 'border-blue-300 ring-1 ring-blue-500/15'
-                      : 'border-emerald-200 hover:border-emerald-300'
-                  }`}
-                  title={isVi ? 'Chọn giờ thực hiện (tùy chọn)' : 'Optional task time'}
-                >
-                  <Clock
-                    className={`w-3.5 h-3.5 ml-2 shrink-0 pointer-events-none ${
-                      newTaskTime ? 'text-blue-600' : 'text-slate-400'
-                    }`}
-                  />
-                  <input
-                    type="time"
-                    value={newTaskTime}
-                    onChange={(e) => setNewTaskTime(e.target.value)}
-                    aria-label={isVi ? 'Giờ thực hiện công việc mới' : 'New task time'}
-                    className="pl-1 pr-1.5 py-1.5 text-xs font-semibold text-slate-700 bg-transparent focus:outline-none w-[96px] cursor-pointer"
-                  />
-                  {newTaskTime && (
-                    <button
-                      type="button"
-                      onClick={() => setNewTaskTime('')}
-                      title={isVi ? 'Xóa giờ' : 'Clear time'}
-                      className="pr-1.5 text-slate-400 hover:text-rose-500 cursor-pointer"
-                    >
-                      <X className="w-3 h-3" />
-                    </button>
-                  )}
-                </div>
+              {/* Add Checklist Item Input + Custom Spacious Time Picker */}
+              <div className="flex flex-wrap sm:flex-nowrap items-center gap-2">
+                <TimePickerPopover
+                  value={newTaskTime}
+                  onChange={setNewTaskTime}
+                  lang={lang}
+                  size="md"
+                  placeholderVi="Chọn giờ"
+                  placeholderEn="Set time"
+                  ariaLabel={isVi ? 'Giờ thực hiện công việc mới' : 'New task time'}
+                />
                 <input
                   type="text"
                   value={newTaskText}
@@ -488,12 +466,12 @@ export const PersonalNoteModal: React.FC<PersonalNoteModalProps> = ({
                       ? 'Nhập việc cần làm rồi bấm Enter (VD: Gọi điện cho nhà cung cấp)...'
                       : 'Type a task and press Enter...'
                   }
-                  className="flex-1 min-w-[160px] px-3 py-1.5 text-xs bg-white border border-emerald-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500"
+                  className="flex-1 min-w-[180px] px-3 py-1.5 text-xs bg-white border border-emerald-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500"
                 />
                 <button
                   type="button"
                   onClick={handleAddChecklistItem}
-                  className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold transition cursor-pointer shrink-0"
+                  className="inline-flex items-center gap-1 px-3.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold transition cursor-pointer shrink-0"
                 >
                   <Plus className="w-3.5 h-3.5" />
                   {isVi ? 'Thêm' : 'Add'}
@@ -502,11 +480,11 @@ export const PersonalNoteModal: React.FC<PersonalNoteModalProps> = ({
 
               {/* Checklist Rows */}
               {checklist.length > 0 && (
-                <div className="space-y-1.5 max-h-48 overflow-y-auto pr-0.5">
+                <div className="space-y-1.5 max-h-56 overflow-y-auto pr-0.5">
                   {checklist.map((item) => (
                     <div
                       key={item.id}
-                      className={`flex items-center gap-2 px-2.5 py-1.5 rounded-lg border bg-white transition ${
+                      className={`flex items-center gap-2.5 px-3 py-2 rounded-lg border bg-white transition ${
                         item.done ? 'border-emerald-200 bg-emerald-50/40' : 'border-slate-200'
                       }`}
                     >
@@ -522,38 +500,17 @@ export const PersonalNoteModal: React.FC<PersonalNoteModalProps> = ({
                         {item.done && <Check className="w-3 h-3" />}
                       </button>
 
-                      {/* Inline Time Picker for each checklist item */}
-                      <div
-                        className={`flex items-center rounded-md border px-1.5 py-0.5 shrink-0 transition ${
-                          item.time
-                            ? item.done
-                              ? 'bg-slate-100 border-slate-200 text-slate-400'
-                              : 'bg-blue-50 border-blue-200 text-blue-700'
-                            : 'bg-slate-50 border-slate-200/80 text-slate-400 hover:border-blue-300'
-                        }`}
-                        title={isVi ? 'Chọn hoặc đổi giờ cho mục này' : 'Set or change time for this item'}
-                      >
-                        <Clock className="w-3 h-3 mr-1 shrink-0 pointer-events-none" />
-                        <input
-                          type="time"
-                          value={item.time || ''}
-                          onChange={(e) => updateChecklistTime(item.id, e.target.value)}
-                          aria-label={isVi ? `Giờ của ${item.text}` : `Time for ${item.text}`}
-                          className={`text-[11px] font-bold bg-transparent focus:outline-none w-[74px] cursor-pointer ${
-                            item.done ? 'line-through text-slate-400' : ''
-                          }`}
-                        />
-                        {item.time && (
-                          <button
-                            type="button"
-                            onClick={() => updateChecklistTime(item.id, '')}
-                            title={isVi ? 'Xóa giờ' : 'Clear time'}
-                            className="ml-0.5 text-slate-400 hover:text-rose-500 cursor-pointer"
-                          >
-                            <X className="w-2.5 h-2.5" />
-                          </button>
-                        )}
-                      </div>
+                      {/* Spacious Inline Custom Time Picker (with Confirm button) */}
+                      <TimePickerPopover
+                        value={item.time || ''}
+                        onChange={(nextTime) => updateChecklistTime(item.id, nextTime)}
+                        lang={lang}
+                        size="sm"
+                        done={item.done}
+                        placeholderVi="+ Giờ"
+                        placeholderEn="+ Time"
+                        ariaLabel={isVi ? `Giờ của ${item.text}` : `Time for ${item.text}`}
+                      />
 
                       <input
                         type="text"
