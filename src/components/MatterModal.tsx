@@ -188,11 +188,9 @@ export const MatterModal: React.FC<MatterModalProps> = ({
       className={`fixed inset-0 z-50 bg-slate-900/55 backdrop-blur-[2px] flex items-center justify-center ${
         isFullscreen ? 'p-2' : 'p-4 sm:p-6'
       }`}
-      onClick={onClose}
     >
       <form
         onSubmit={handleSubmit}
-        onClick={(e) => e.stopPropagation()}
         className={`bg-white rounded-2xl shadow-2xl border border-slate-200 flex flex-col overflow-hidden transition-all ${
           isFullscreen
             ? 'w-[98vw] h-[96vh]'
@@ -237,9 +235,11 @@ export const MatterModal: React.FC<MatterModalProps> = ({
             <button
               type="button"
               onClick={onClose}
-              className="p-1.5 rounded-lg hover:bg-slate-200 text-slate-500 hover:text-slate-800 cursor-pointer"
+              title={t.common.close}
+              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-rose-50 hover:border-rose-200 hover:text-rose-700 text-slate-600 text-xs font-semibold transition cursor-pointer"
             >
-              <X className="w-4 h-4" />
+              <X className="w-3.5 h-3.5" />
+              <span>{t.common.close}</span>
             </button>
           </div>
         </div>
