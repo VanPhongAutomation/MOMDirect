@@ -1258,6 +1258,43 @@ export default function App() {
     );
   };
 
+  // Idempotent Mark Done for notification popup button — strictly sets done=true, never unchecks!
+  const handleMarkChecklistDone = async (note: PersonalNote, checkId: string) => {
+    const targetItem = (note.checklist || []).find((c) => c.id === checkId);
+    if (!targetItem || targetItem.done) return;
+    const nextList = (note.checklist || []).map((c) =>
+      c.id === checkId ? { ...c, done: true } : c,
+    );
+    await handleSavePersonalNote(
+      {
+        kind: note.kind,
+        title: note.title,
+        category: note.category,
+        sticker: note.sticker,
+        color: note.color,
+        startDate: note.startDate,
+        endDate: note.endDate,
+        content: note.content,
+        checklist: nextList,
+        pinned: note.pinned,
+      },
+      note.id,
+    );
+  };
+
+  // Auto-dismiss any floating checklist alert popup immediately when user ticks it done or deletes it anywhere in the app
+  useEffect(() => {
+    setActiveAlerts((prev) => {
+      const next = prev.filter((alert) => {
+        if (alert.kind !== 'checklist_due' || !alert.noteId || !alert.checkId) return true;
+        const note = personalNotes.find((n) => n.id === alert.noteId);
+        const item = note?.checklist?.find((c) => c.id === alert.checkId);
+        return Boolean(item && !item.done);
+      });
+      return next.length === prev.length ? prev : next;
+    });
+  }, [personalNotes]);
+
   const handleLoadSampleData = async () => {
     await loadSampleDataset();
     await reloadAllFromDb(null);
@@ -1754,7 +1791,7 @@ export default function App() {
                         <button
                           type="button"
                           onClick={() => {
-                            void handleToggleChecklistFromNotification(targetNote, alert.checkId!);
+                            void handleMarkChecklistDone(targetNote, alert.checkId!);
                             dismissAlert(alert.id);
                           }}
                           className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-bold cursor-pointer"
