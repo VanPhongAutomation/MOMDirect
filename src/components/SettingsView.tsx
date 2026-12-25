@@ -361,8 +361,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           <div className="p-5 space-y-4">
             <p className="text-xs text-slate-600 leading-relaxed">
               {lang === 'vi'
-                ? 'Hỗ trợ sao lưu và khôi phục riêng từng phần: (1) MOM theo từng mã dự án, (2) Danh bạ Contacts & CC, (3) Branding & Settings — hoặc xuất nhanh bản sao lưu toàn bộ.'
-                : 'Selectively back up or restore (1) MOMs by project code, (2) Contacts & CC lists, and (3) Branding & Settings — or export a full backup.'}
+                ? 'Hỗ trợ sao lưu và khôi phục riêng từng phần: (1) MOM theo mã dự án, (2) Contacts & CC, (3) Branding & Settings, và (4) Ghi chú cá nhân (mặc định TẮT để bảo mật khi gửi dữ liệu công việc).'
+                : 'Selectively back up or restore (1) MOMs by project code, (2) Contacts & CC, (3) Branding & Settings, and (4) Personal Notes (OFF by default to keep private notes separate from work backups).'}
             </p>
             <div className="flex flex-wrap items-center gap-2.5">
               <button

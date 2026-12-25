@@ -1,5 +1,6 @@
 import React from 'react';
 import {
+  CalendarDays,
   CheckSquare,
   Download,
   FileText,
@@ -11,7 +12,7 @@ import {
 import { getTranslations } from '../i18n/translations';
 import type { AppLanguage } from '../types/mom';
 
-export type NavTab = 'workspace' | 'tracker' | 'contacts' | 'settings';
+export type NavTab = 'workspace' | 'tracker' | 'personal' | 'contacts' | 'settings';
 
 interface SidebarProps {
   activeTab: NavTab;
@@ -23,6 +24,7 @@ interface SidebarProps {
   openActionsCount: number;
   overdueCount: number;
   momCount: number;
+  personalNotesCount: number;
   onOpenBackupModal: () => void;
   onOpenRestoreModal: () => void;
 }
@@ -37,6 +39,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   openActionsCount,
   overdueCount,
   momCount,
+  personalNotesCount,
   onOpenBackupModal,
   onOpenRestoreModal,
 }) => {
@@ -61,6 +64,12 @@ export const Sidebar: React.FC<SidebarProps> = ({
       icon: <CheckSquare className="w-4 h-4" />,
       badge: openActionsCount,
       badgeAlert: overdueCount > 0,
+    },
+    {
+      id: 'personal',
+      label: lang === 'vi' ? 'Ghi chú cá nhân' : 'Personal Notes',
+      icon: <CalendarDays className="w-4 h-4" />,
+      badge: personalNotesCount,
     },
     {
       id: 'contacts',

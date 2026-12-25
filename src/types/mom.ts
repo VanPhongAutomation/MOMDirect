@@ -12,6 +12,88 @@ export type MatterStatus = 'OPEN' | 'PENDING' | 'CLOSED';
 
 export type AccentTheme = 'navy' | 'slate' | 'emerald' | 'teal';
 
+export type PersonalItemKind = 'note' | 'event';
+
+export type PersonalColor = 'blue' | 'rose' | 'amber' | 'emerald' | 'purple' | 'teal';
+
+export interface PersonalNote {
+  id: string;
+  kind: PersonalItemKind;
+  title: string;
+  category: string;
+  sticker: string;
+  color: PersonalColor;
+  startDate: string; // YYYY-MM-DD
+  endDate: string; // YYYY-MM-DD (>= startDate for multi-day events)
+  content: string; // rich HTML or concise note
+  pinned?: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export const PERSONAL_STICKERS: Array<{ emoji: string; labelVi: string; labelEn: string }> = [
+  { emoji: '📝', labelVi: 'Ghi chú', labelEn: 'Note' },
+  { emoji: '⭐', labelVi: 'Quan trọng', labelEn: 'Important' },
+  { emoji: '🎯', labelVi: 'Mục tiêu / Hạn', labelEn: 'Target / Due' },
+  { emoji: '🎂', labelVi: 'Sinh nhật', labelEn: 'Birthday' },
+  { emoji: '✈️', labelVi: 'Công tác / Du lịch', labelEn: 'Trip / Travel' },
+  { emoji: '❤️', labelVi: 'Gia đình / Kỷ niệm', labelEn: 'Family / Anniversary' },
+  { emoji: '🎉', labelVi: 'Lễ / Sự kiện', labelEn: 'Celebration' },
+  { emoji: '🏥', labelVi: 'Sức khỏe', labelEn: 'Health' },
+  { emoji: '💰', labelVi: 'Tài chính', labelEn: 'Finance' },
+  { emoji: '💡', labelVi: 'Ý tưởng', labelEn: 'Idea' },
+  { emoji: '📌', labelVi: 'Nhắc nhở', labelEn: 'Reminder' },
+  { emoji: '🏆', labelVi: 'Cột mốc', labelEn: 'Milestone' },
+];
+
+export const PERSONAL_COLOR_STYLES: Record<
+  PersonalColor,
+  { bg: string; border: string; text: string; dot: string; bar: string }
+> = {
+  blue: {
+    bg: 'bg-blue-50',
+    border: 'border-blue-200',
+    text: 'text-blue-800',
+    dot: 'bg-blue-500',
+    bar: 'bg-blue-100 text-blue-900 border-blue-300',
+  },
+  rose: {
+    bg: 'bg-rose-50',
+    border: 'border-rose-200',
+    text: 'text-rose-800',
+    dot: 'bg-rose-500',
+    bar: 'bg-rose-100 text-rose-900 border-rose-300',
+  },
+  amber: {
+    bg: 'bg-amber-50',
+    border: 'border-amber-200',
+    text: 'text-amber-800',
+    dot: 'bg-amber-500',
+    bar: 'bg-amber-100 text-amber-900 border-amber-300',
+  },
+  emerald: {
+    bg: 'bg-emerald-50',
+    border: 'border-emerald-200',
+    text: 'text-emerald-800',
+    dot: 'bg-emerald-500',
+    bar: 'bg-emerald-100 text-emerald-900 border-emerald-300',
+  },
+  purple: {
+    bg: 'bg-purple-50',
+    border: 'border-purple-200',
+    text: 'text-purple-800',
+    dot: 'bg-purple-500',
+    bar: 'bg-purple-100 text-purple-900 border-purple-300',
+  },
+  teal: {
+    bg: 'bg-teal-50',
+    border: 'border-teal-200',
+    text: 'text-teal-800',
+    dot: 'bg-teal-500',
+    bar: 'bg-teal-100 text-teal-900 border-teal-300',
+  },
+};
+
 export type AppLanguage = 'vi' | 'en';
 
 export type PdfOrientation = 'portrait' | 'landscape';

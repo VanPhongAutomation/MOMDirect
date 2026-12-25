@@ -6,6 +6,7 @@ import type {
   Contact,
   Matter,
   MOM,
+  PersonalNote,
 } from '../types/mom';
 
 class MOMDirectDatabase extends Dexie {
@@ -15,6 +16,7 @@ class MOMDirectDatabase extends Dexie {
   contacts!: Table<Contact, string>;
   ccLists!: Table<CCEntry, string>;
   settings!: Table<BrandSettings, string>;
+  personalNotes!: Table<PersonalNote, string>;
 
   constructor() {
     super('MOMDirectDB');
@@ -25,6 +27,15 @@ class MOMDirectDatabase extends Dexie {
       contacts: 'id, company, name, email, phone',
       ccLists: 'id, listType, email',
       settings: 'id',
+    });
+    this.version(2).stores({
+      moms: 'id, code, project, pm, forUse, status, meetingDate, updatedAt',
+      attendees: 'id, momId, company, name, order',
+      matters: 'id, momId, order, scope, severity, pic, status, endDate',
+      contacts: 'id, company, name, email, phone',
+      ccLists: 'id, listType, email',
+      settings: 'id',
+      personalNotes: 'id, kind, category, startDate, endDate, updatedAt',
     });
   }
 }
@@ -450,6 +461,7 @@ export interface SelectiveBackupOptions {
   selectedProjects: string[];
   includeContacts: boolean;
   includeSettings: boolean;
+  includePersonalNotes?: boolean;
 }
 
 export interface BackupProjectSummary {
@@ -467,9 +479,11 @@ export interface ParsedBackupPreview {
   contacts: Contact[];
   ccLists: CCEntry[];
   settings: BrandSettings[];
+  personalNotes: PersonalNote[];
   hasMoms: boolean;
   hasContacts: boolean;
   hasSettings: boolean;
+  hasPersonalNotes: boolean;
   projects: BackupProjectSummary[];
 }
 
@@ -480,6 +494,8 @@ export interface SelectiveRestoreOptions {
   restoreContacts: boolean;
   contactStrategy: 'merge' | 'replace';
   restoreSettings: boolean;
+  restorePersonalNotes?: boolean;
+  personalNotesStrategy?: 'merge' | 'replace';
 }
 
 export interface SelectiveRestoreResult {
@@ -487,6 +503,7 @@ export interface SelectiveRestoreResult {
   restoredContactCount: number;
   restoredCcCount: number;
   restoredSettings: boolean;
+  restoredPersonalNoteCount: number;
   firstMomId: string | null;
 }
 
@@ -498,17 +515,31 @@ export function normalizeProjectKey(project?: string): string {
 export async function exportSelectiveBackup(options: SelectiveBackupOptions): Promise<{
   json: string;
   suggestedFileName: string;
-  stats: { momCount: number; contactCount: number; ccCount: number; hasSettings: boolean };
+  stats: {
+    momCount: number;
+    contactCount: number;
+    ccCount: number;
+    hasSettings: boolean;
+    personalNoteCount: number;
+  };
 }> {
-  const [allMoms, allAttendees, allMatters, allContacts, allCcLists, allSettings] =
-    await Promise.all([
-      db.moms.toArray(),
-      db.attendees.toArray(),
-      db.matters.toArray(),
-      db.contacts.toArray(),
-      db.ccLists.toArray(),
-      db.settings.toArray(),
-    ]);
+  const [
+    allMoms,
+    allAttendees,
+    allMatters,
+    allContacts,
+    allCcLists,
+    allSettings,
+    allPersonalNotes,
+  ] = await Promise.all([
+    db.moms.toArray(),
+    db.attendees.toArray(),
+    db.matters.toArray(),
+    db.contacts.toArray(),
+    db.ccLists.toArray(),
+    db.settings.toArray(),
+    db.personalNotes.toArray(),
+  ]);
 
   let moms: MOM[] = [];
   let attendees: Attendee[] = [];
@@ -522,9 +553,11 @@ export async function exportSelectiveBackup(options: SelectiveBackupOptions): Pr
     matters = allMatters.filter((mt) => momIds.has(mt.momId));
   }
 
+  const includePersonal = Boolean(options.includePersonalNotes);
   const contacts = options.includeContacts ? allContacts : [];
   const ccLists = options.includeContacts ? allCcLists : [];
   const settings = options.includeSettings ? allSettings : [];
+  const personalNotes = includePersonal ? allPersonalNotes : [];
 
   const payload: {
     app: string;
@@ -536,6 +569,7 @@ export async function exportSelectiveBackup(options: SelectiveBackupOptions): Pr
       projects: string[];
       contacts: boolean;
       settings: boolean;
+      personalNotes: boolean;
     };
     data: {
       moms?: MOM[];
@@ -544,6 +578,7 @@ export async function exportSelectiveBackup(options: SelectiveBackupOptions): Pr
       contacts?: Contact[];
       ccLists?: CCEntry[];
       settings?: BrandSettings[];
+      personalNotes?: PersonalNote[];
     };
   } = {
     app: 'MOM Direct',
@@ -555,6 +590,7 @@ export async function exportSelectiveBackup(options: SelectiveBackupOptions): Pr
       projects: options.includeMoms ? options.selectedProjects : [],
       contacts: options.includeContacts,
       settings: options.includeSettings,
+      personalNotes: includePersonal,
     },
     data: {},
   };
@@ -571,6 +607,9 @@ export async function exportSelectiveBackup(options: SelectiveBackupOptions): Pr
   if (options.includeSettings) {
     payload.data.settings = settings;
   }
+  if (includePersonal) {
+    payload.data.personalNotes = personalNotes;
+  }
 
   const dateTag = new Date().toISOString().slice(0, 10);
   const allProjectKeys = Array.from(new Set(allMoms.map((m) => normalizeProjectKey(m.project))));
@@ -580,18 +619,54 @@ export async function exportSelectiveBackup(options: SelectiveBackupOptions): Pr
     allProjectKeys.every((p) => options.selectedProjects.includes(p));
 
   let fileSuffix = 'CustomBackup';
-  if (options.includeMoms && isAllProjects && options.includeContacts && options.includeSettings) {
-    fileSuffix = 'FullBackup';
-  } else if (options.includeMoms && !options.includeContacts && !options.includeSettings) {
+  if (
+    options.includeMoms &&
+    isAllProjects &&
+    options.includeContacts &&
+    options.includeSettings &&
+    !includePersonal
+  ) {
+    fileSuffix = 'WorkFullBackup';
+  } else if (
+    options.includeMoms &&
+    isAllProjects &&
+    options.includeContacts &&
+    options.includeSettings &&
+    includePersonal
+  ) {
+    fileSuffix = 'AllWithPersonal';
+  } else if (
+    !options.includeMoms &&
+    !options.includeContacts &&
+    !options.includeSettings &&
+    includePersonal
+  ) {
+    fileSuffix = 'PersonalNotes';
+  } else if (
+    options.includeMoms &&
+    !options.includeContacts &&
+    !options.includeSettings &&
+    !includePersonal
+  ) {
     if (options.selectedProjects.length === 1) {
       const safeProj = options.selectedProjects[0].replace(/[\\/:*?"<>|\s]+/g, '_');
       fileSuffix = `Project-${safeProj}`;
     } else {
       fileSuffix = `Projects-${options.selectedProjects.length}`;
     }
-  } else if (!options.includeMoms && options.includeContacts && !options.includeSettings) {
+  } else if (
+    !options.includeMoms &&
+    options.includeContacts &&
+    !options.includeSettings &&
+    !includePersonal
+  ) {
     fileSuffix = 'Contacts';
-  } else if (!options.includeMoms && !options.includeContacts && options.includeSettings) {
+  } else if (
+    !options.includeMoms &&
+    !options.includeContacts &&
+    options.includeSettings &&
+    !includePersonal
+  ) {
     fileSuffix = 'BrandingSettings';
   }
 
@@ -603,10 +678,15 @@ export async function exportSelectiveBackup(options: SelectiveBackupOptions): Pr
       contactCount: contacts.length,
       ccCount: ccLists.length,
       hasSettings: settings.length > 0,
+      personalNoteCount: personalNotes.length,
     },
   };
 }
 
+/**
+ * Quick Full Work Backup — intentionally EXCLUDES personalNotes by default
+ * so private personal notes are never accidentally shared with work data.
+ */
 export async function exportFullBackup(): Promise<string> {
   const [moms, attendees, matters, contacts, ccLists, settings] = await Promise.all([
     db.moms.toArray(),
@@ -623,7 +703,7 @@ export async function exportFullBackup(): Promise<string> {
       type: 'MOM_DIRECT_BACKUP',
       version: 2,
       exportedAt: new Date().toISOString(),
-      sections: { moms: true, projects, contacts: true, settings: true },
+      sections: { moms: true, projects, contacts: true, settings: true, personalNotes: false },
       data: { moms, attendees, matters, contacts, ccLists, settings },
     },
     null,
@@ -653,9 +733,11 @@ export function inspectBackupJson(jsonText: string): ParsedBackupPreview {
       contacts: [],
       ccLists: [],
       settings: [],
+      personalNotes: [],
       hasMoms: true,
       hasContacts: false,
       hasSettings: false,
+      hasPersonalNotes: false,
       projects: [{ project: proj, momCount: 1, matterCount: matters.length }],
     };
   }
@@ -670,6 +752,7 @@ export function inspectBackupJson(jsonText: string): ParsedBackupPreview {
   const matters: Matter[] = Array.isArray(data.matters) ? data.matters : [];
   const contacts: Contact[] = Array.isArray(data.contacts) ? data.contacts : [];
   const ccLists: CCEntry[] = Array.isArray(data.ccLists) ? data.ccLists : [];
+  const personalNotes: PersonalNote[] = Array.isArray(data.personalNotes) ? data.personalNotes : [];
   const settings: BrandSettings[] = Array.isArray(data.settings)
     ? data.settings
     : data.settings && typeof data.settings === 'object'
@@ -683,9 +766,12 @@ export function inspectBackupJson(jsonText: string): ParsedBackupPreview {
   const hasSettings = sections
     ? Boolean(sections.settings) && settings.length > 0
     : settings.length > 0;
+  const hasPersonalNotes = sections
+    ? Boolean(sections.personalNotes) && personalNotes.length > 0
+    : personalNotes.length > 0;
 
-  if (!hasMoms && !hasContacts && !hasSettings) {
-    throw new Error('File JSON không chứa dữ liệu MOM, Contacts hoặc Settings hợp lệ.');
+  if (!hasMoms && !hasContacts && !hasSettings && !hasPersonalNotes) {
+    throw new Error('File JSON không chứa dữ liệu MOM, Contacts, Settings hoặc Ghi chú cá nhân hợp lệ.');
   }
 
   // Group moms by project code
@@ -712,9 +798,11 @@ export function inspectBackupJson(jsonText: string): ParsedBackupPreview {
     contacts,
     ccLists,
     settings,
+    personalNotes,
     hasMoms,
     hasContacts,
     hasSettings,
+    hasPersonalNotes,
     projects,
   };
 }
@@ -727,11 +815,12 @@ export async function restoreSelectiveBackup(
   let restoredContactCount = 0;
   let restoredCcCount = 0;
   let restoredSettings = false;
+  let restoredPersonalNoteCount = 0;
   let firstMomId: string | null = null;
 
   await db.transaction(
     'rw',
-    [db.moms, db.attendees, db.matters, db.contacts, db.ccLists, db.settings],
+    [db.moms, db.attendees, db.matters, db.contacts, db.ccLists, db.settings, db.personalNotes],
     async () => {
       // 1. Restore selected MOM projects
       if (options.restoreMoms && preview.hasMoms) {
@@ -763,7 +852,6 @@ export async function restoreSelectiveBackup(
           .map((mt) => ({ ...mt, photos: Array.isArray(mt.photos) ? mt.photos : [] }));
 
         if (targetMoms.length > 0) {
-          // If merging existing MOM ids, clear their old attendees/matters first to avoid orphan duplicates
           if (options.momStrategy === 'merge') {
             const incomingIds = targetMoms.map((m) => m.id);
             await db.attendees.where('momId').anyOf(incomingIds).delete();
@@ -798,6 +886,17 @@ export async function restoreSelectiveBackup(
         await db.settings.put(incoming);
         restoredSettings = true;
       }
+
+      // 4. Restore Personal Notes & Events
+      if (options.restorePersonalNotes && preview.hasPersonalNotes) {
+        if (options.personalNotesStrategy === 'replace') {
+          await db.personalNotes.clear();
+        }
+        if (preview.personalNotes.length > 0) {
+          await db.personalNotes.bulkPut(preview.personalNotes);
+          restoredPersonalNoteCount = preview.personalNotes.length;
+        }
+      }
     },
   );
 
@@ -806,6 +905,7 @@ export async function restoreSelectiveBackup(
     restoredContactCount,
     restoredCcCount,
     restoredSettings,
+    restoredPersonalNoteCount,
     firstMomId,
   };
 }

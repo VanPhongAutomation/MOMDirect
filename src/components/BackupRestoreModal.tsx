@@ -1,11 +1,13 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
+  CalendarDays,
   Check,
   Database,
   Download,
   FileJson,
   FolderKanban,
+  Lock,
   Palette,
   Search,
   Upload,
@@ -27,6 +29,7 @@ import type {
   Contact,
   Matter,
   MOM,
+  PersonalNote,
 } from '../types/mom';
 import { downloadTextFile } from '../utils/exportHelpers';
 
@@ -40,6 +43,7 @@ interface BackupRestoreModalProps {
   contacts: Contact[];
   ccLists: CCEntry[];
   settings: BrandSettings;
+  personalNotes: PersonalNote[];
   onRestored: (result: SelectiveRestoreResult) => Promise<void>;
   onExportedToast: (message: string) => void;
   onClose: () => void;
@@ -54,6 +58,7 @@ export const BackupRestoreModal: React.FC<BackupRestoreModalProps> = ({
   contacts,
   ccLists,
   settings,
+  personalNotes,
   onRestored,
   onExportedToast,
   onClose,
@@ -70,6 +75,8 @@ export const BackupRestoreModal: React.FC<BackupRestoreModalProps> = ({
   const [bkProjectSearch, setBkProjectSearch] = useState('');
   const [bkIncludeContacts, setBkIncludeContacts] = useState(true);
   const [bkIncludeSettings, setBkIncludeSettings] = useState(true);
+  // IMPORTANT: Personal notes default to FALSE so private data is never accidentally exported with work data
+  const [bkIncludePersonalNotes, setBkIncludePersonalNotes] = useState(false);
   const [exporting, setExporting] = useState(false);
 
   // --- RESTORE STATE ---
@@ -84,6 +91,8 @@ export const BackupRestoreModal: React.FC<BackupRestoreModalProps> = ({
   const [rsRestoreContacts, setRsRestoreContacts] = useState(true);
   const [rsContactStrategy, setRsContactStrategy] = useState<'merge' | 'replace'>('merge');
   const [rsRestoreSettings, setRsRestoreSettings] = useState(true);
+  const [rsRestorePersonalNotes, setRsRestorePersonalNotes] = useState(true);
+  const [rsPersonalStrategy, setRsPersonalStrategy] = useState<'merge' | 'replace'>('merge');
   const [restoring, setRestoring] = useState(false);
 
   // Build project summary for Backup tab
@@ -112,6 +121,7 @@ export const BackupRestoreModal: React.FC<BackupRestoreModalProps> = ({
     setBkProjectSearch('');
     setBkIncludeContacts(true);
     setBkIncludeSettings(true);
+    setBkIncludePersonalNotes(false); // Always default OFF for privacy!
     setParseError(null);
     if (initialTab === 'restore') {
       setParsedPreview(null);
@@ -143,7 +153,10 @@ export const BackupRestoreModal: React.FC<BackupRestoreModalProps> = ({
     .reduce((acc, p) => acc + p.momCount, 0);
 
   const canExport =
-    (bkIncludeMoms && bkSelectedProjects.size > 0) || bkIncludeContacts || bkIncludeSettings;
+    (bkIncludeMoms && bkSelectedProjects.size > 0) ||
+    bkIncludeContacts ||
+    bkIncludeSettings ||
+    bkIncludePersonalNotes;
 
   const handleRunExport = async () => {
     if (!canExport || exporting) return;
@@ -154,6 +167,7 @@ export const BackupRestoreModal: React.FC<BackupRestoreModalProps> = ({
         selectedProjects: Array.from(bkSelectedProjects),
         includeContacts: bkIncludeContacts,
         includeSettings: bkIncludeSettings,
+        includePersonalNotes: bkIncludePersonalNotes,
       });
       downloadTextFile(suggestedFileName, json, 'application/json;charset=utf-8');
 
@@ -161,6 +175,11 @@ export const BackupRestoreModal: React.FC<BackupRestoreModalProps> = ({
       if (stats.momCount > 0) summaryParts.push(`${stats.momCount} MOM`);
       if (bkIncludeContacts) summaryParts.push(`${stats.contactCount} Contacts`);
       if (stats.hasSettings) summaryParts.push('Settings');
+      if (bkIncludePersonalNotes) {
+        summaryParts.push(
+          isVi ? `${stats.personalNoteCount} Ghi chú cá nhân` : `${stats.personalNoteCount} Personal`,
+        );
+      }
       onExportedToast(
         isVi
           ? `Đã xuất ${suggestedFileName} (${summaryParts.join(', ')})`
@@ -186,6 +205,8 @@ export const BackupRestoreModal: React.FC<BackupRestoreModalProps> = ({
       setRsRestoreContacts(preview.hasContacts);
       setRsContactStrategy('merge');
       setRsRestoreSettings(preview.hasSettings);
+      setRsRestorePersonalNotes(preview.hasPersonalNotes);
+      setRsPersonalStrategy('merge');
     } catch (err) {
       setParsedPreview(null);
       setLoadedFileName('');
@@ -213,7 +234,8 @@ export const BackupRestoreModal: React.FC<BackupRestoreModalProps> = ({
     parsedPreview !== null &&
     ((rsRestoreMoms && parsedPreview.hasMoms && rsSelectedProjects.size > 0) ||
       (rsRestoreContacts && parsedPreview.hasContacts) ||
-      (rsRestoreSettings && parsedPreview.hasSettings));
+      (rsRestoreSettings && parsedPreview.hasSettings) ||
+      (rsRestorePersonalNotes && parsedPreview.hasPersonalNotes));
 
   const handleRunRestore = async () => {
     if (!parsedPreview || !canRestore || restoring) return;
@@ -226,6 +248,8 @@ export const BackupRestoreModal: React.FC<BackupRestoreModalProps> = ({
         restoreContacts: rsRestoreContacts && parsedPreview.hasContacts,
         contactStrategy: rsContactStrategy,
         restoreSettings: rsRestoreSettings && parsedPreview.hasSettings,
+        restorePersonalNotes: rsRestorePersonalNotes && parsedPreview.hasPersonalNotes,
+        personalNotesStrategy: rsPersonalStrategy,
       });
       await onRestored(result);
       onClose();
@@ -489,6 +513,42 @@ export const BackupRestoreModal: React.FC<BackupRestoreModalProps> = ({
                   {isVi ? 'Cấu hình PDF' : 'PDF Config'}
                 </span>
               </label>
+
+              {/* Section 4: Personal Notes (Private — Default OFF!) */}
+              <label
+                className={`flex items-center justify-between p-4 rounded-xl border transition cursor-pointer ${
+                  bkIncludePersonalNotes
+                    ? 'border-amber-400 bg-amber-50/40'
+                    : 'border-dashed border-slate-300 bg-slate-50/60 hover:bg-slate-50'
+                }`}
+              >
+                <div className="flex items-center gap-3 min-w-0">
+                  <input
+                    type="checkbox"
+                    checked={bkIncludePersonalNotes}
+                    onChange={(e) => setBkIncludePersonalNotes(e.target.checked)}
+                    className="w-4 h-4 accent-amber-600 shrink-0"
+                  />
+                  <CalendarDays className="w-4 h-4 text-amber-600 shrink-0" />
+                  <div className="min-w-0">
+                    <div className="font-bold text-sm text-slate-900 flex flex-wrap items-center gap-1.5">
+                      <span>{isVi ? '4. Ghi chú cá nhân & Lịch sự kiện' : '4. Personal Notes & Calendar Events'}</span>
+                      <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-slate-200 text-slate-700 text-[9.5px] font-bold">
+                        <Lock className="w-2.5 h-2.5" />
+                        {isVi ? 'Mặc định tắt' : 'Off by default'}
+                      </span>
+                    </div>
+                    <div className="text-[11px] text-slate-500">
+                      {isVi
+                        ? 'Mặc định KHÔNG chọn để đảm bảo thông tin cá nhân không bị gửi nhầm cùng dữ liệu công việc.'
+                        : 'Unchecked by default so private notes are never accidentally shared with work backups.'}
+                    </div>
+                  </div>
+                </div>
+                <span className="text-[11px] font-semibold text-amber-800 bg-amber-100/80 px-2.5 py-0.5 rounded-full shrink-0 ml-2">
+                  {personalNotes.length} {isVi ? 'mục' : 'items'}
+                </span>
+              </label>
             </div>
 
             {/* Backup Footer */}
@@ -501,10 +561,24 @@ export const BackupRestoreModal: React.FC<BackupRestoreModalProps> = ({
                     setBkSelectedProjects(new Set(workspaceProjects.map((p) => p.project)));
                     setBkIncludeContacts(true);
                     setBkIncludeSettings(true);
+                    setBkIncludePersonalNotes(false);
                   }}
                   className="text-blue-700 hover:underline font-semibold cursor-pointer"
                 >
-                  {isVi ? 'Chọn toàn bộ' : 'Select all sections'}
+                  {isVi ? 'Chọn toàn bộ công việc (1–3)' : 'Select all work (1–3)'}
+                </button>
+                <span className="text-slate-300">|</span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setBkIncludeMoms(false);
+                    setBkIncludeContacts(false);
+                    setBkIncludeSettings(false);
+                    setBkIncludePersonalNotes(true);
+                  }}
+                  className="text-amber-700 hover:underline font-semibold cursor-pointer"
+                >
+                  {isVi ? 'Chỉ Ghi chú cá nhân' : 'Personal Notes only'}
                 </button>
               </div>
               <div className="flex items-center gap-2">
@@ -821,6 +895,65 @@ export const BackupRestoreModal: React.FC<BackupRestoreModalProps> = ({
                           : 'Not in file'}
                     </span>
                   </label>
+
+                  {/* Restore Section 4: Personal Notes */}
+                  <div
+                    className={`rounded-xl border p-4 space-y-2.5 ${
+                      !parsedPreview.hasPersonalNotes
+                        ? 'border-slate-200 bg-slate-50 opacity-55'
+                        : rsRestorePersonalNotes
+                          ? 'border-amber-300 bg-amber-50/25'
+                          : 'border-slate-200 bg-white'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <label className="flex items-center gap-2.5 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          disabled={!parsedPreview.hasPersonalNotes}
+                          checked={parsedPreview.hasPersonalNotes && rsRestorePersonalNotes}
+                          onChange={(e) => setRsRestorePersonalNotes(e.target.checked)}
+                          className="w-4 h-4 accent-amber-600"
+                        />
+                        <CalendarDays className="w-4 h-4 text-amber-600" />
+                        <span className="font-bold text-sm text-slate-900">
+                          {isVi ? '4. Ghi chú cá nhân & Lịch sự kiện' : '4. Personal Notes & Calendar Events'}
+                        </span>
+                      </label>
+                      <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-slate-200/70 text-slate-700">
+                        {parsedPreview.hasPersonalNotes
+                          ? `${parsedPreview.personalNotes.length} ${isVi ? 'mục' : 'items'}`
+                          : isVi
+                            ? 'Không có trong file'
+                            : 'Not in file'}
+                      </span>
+                    </div>
+
+                    {parsedPreview.hasPersonalNotes && rsRestorePersonalNotes && (
+                      <div className="pl-6 flex items-center gap-4 text-[11px] text-slate-600">
+                        <label className="inline-flex items-center gap-1 cursor-pointer">
+                          <input
+                            type="radio"
+                            name="rs-personal-strategy"
+                            checked={rsPersonalStrategy === 'merge'}
+                            onChange={() => setRsPersonalStrategy('merge')}
+                            className="accent-amber-600"
+                          />
+                          <span>{isVi ? 'Gộp thêm vào ghi chú hiện có' : 'Merge into existing'}</span>
+                        </label>
+                        <label className="inline-flex items-center gap-1 cursor-pointer text-rose-700">
+                          <input
+                            type="radio"
+                            name="rs-personal-strategy"
+                            checked={rsPersonalStrategy === 'replace'}
+                            onChange={() => setRsPersonalStrategy('replace')}
+                            className="accent-rose-600"
+                          />
+                          <span>{isVi ? 'Thay thế toàn bộ ghi chú cá nhân' : 'Replace all personal notes'}</span>
+                        </label>
+                      </div>
+                    )}
+                  </div>
                 </div>
               )}
             </div>

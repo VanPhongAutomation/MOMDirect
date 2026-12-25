@@ -8,6 +8,7 @@ import { ContactsView } from './components/ContactsView';
 import { MomEditor } from './components/MomEditor';
 import { MomListPanel } from './components/MomListPanel';
 import { PdfPreviewModal } from './components/PdfPreviewModal';
+import { PersonalNotesView } from './components/PersonalNotesView';
 import { SettingsView } from './components/SettingsView';
 import { ShareModal } from './components/ShareModal';
 import { type NavTab, Sidebar } from './components/Sidebar';
@@ -43,6 +44,7 @@ import type {
   MatterStatus,
   MOM,
   MOMTemplate,
+  PersonalNote,
 } from './types/mom';
 import { downloadTextFile, isMatterOverdue } from './utils/exportHelpers';
 
@@ -60,6 +62,7 @@ export default function App() {
   const [contacts, setContacts] = useState<Contact[]>([]);
   const [ccLists, setCcLists] = useState<CCEntry[]>([]);
   const [settings, setSettings] = useState<BrandSettings>(DEFAULT_SETTINGS);
+  const [personalNotes, setPersonalNotes] = useState<PersonalNote[]>([]);
 
   const [selectedMomId, setSelectedMomId] = useState<string | null>(null);
   const [saveState, setSaveState] = useState<'saved' | 'saving'>('saved');
@@ -94,13 +97,14 @@ export default function App() {
   }, []);
 
   const reloadAllFromDb = useCallback(async (preferredMomId?: string | null) => {
-    const [mList, aList, mtList, cList, ccList, st] = await Promise.all([
+    const [mList, aList, mtList, cList, ccList, st, pNotes] = await Promise.all([
       db.moms.toArray(),
       db.attendees.toArray(),
       db.matters.toArray(),
       db.contacts.toArray(),
       db.ccLists.toArray(),
       db.settings.get('default'),
+      db.personalNotes.toArray(),
     ]);
 
     const sortedMoms = [...mList].sort(
@@ -112,6 +116,7 @@ export default function App() {
     setContacts(cList);
     setCcLists(ccList);
     setSettings(st || DEFAULT_SETTINGS);
+    setPersonalNotes(pNotes);
 
     setSelectedMomId((prev) => {
       if (preferredMomId && sortedMoms.some((m) => m.id === preferredMomId)) return preferredMomId;
@@ -738,6 +743,8 @@ export default function App() {
     await reloadAllFromDb(result.firstMomId);
     if (result.restoredMomCount > 0) {
       setActiveTab('workspace');
+    } else if (result.restoredPersonalNoteCount > 0) {
+      setActiveTab('personal');
     }
     const parts: string[] = [];
     if (result.restoredMomCount > 0) parts.push(`${result.restoredMomCount} MOM`);
@@ -745,11 +752,62 @@ export default function App() {
       parts.push(`${result.restoredContactCount} Contacts`);
     }
     if (result.restoredSettings) parts.push('Branding & Settings');
+    if (result.restoredPersonalNoteCount > 0) {
+      parts.push(
+        lang === 'vi'
+          ? `${result.restoredPersonalNoteCount} Ghi chú cá nhân`
+          : `${result.restoredPersonalNoteCount} Personal Notes`,
+      );
+    }
     showToast(
       lang === 'vi'
         ? `Đã khôi phục thành công: ${parts.join(', ')}`
         : `Restored successfully: ${parts.join(', ')}`,
     );
+  };
+
+  // Personal Notes & Calendar Events CRUD
+  const handleSavePersonalNote = async (
+    data: Omit<PersonalNote, 'id' | 'createdAt' | 'updatedAt'>,
+    existingId?: string,
+  ) => {
+    const nowIso = new Date().toISOString();
+    if (existingId) {
+      const existing = personalNotes.find((n) => n.id === existingId);
+      const updated: PersonalNote = {
+        ...data,
+        id: existingId,
+        createdAt: existing?.createdAt || nowIso,
+        updatedAt: nowIso,
+      };
+      await db.personalNotes.put(updated);
+      setPersonalNotes((prev) => prev.map((n) => (n.id === existingId ? updated : n)));
+      showToast(lang === 'vi' ? 'Đã cập nhật ghi chú cá nhân' : 'Personal note updated');
+    } else {
+      const created: PersonalNote = {
+        ...data,
+        id: generateId(),
+        createdAt: nowIso,
+        updatedAt: nowIso,
+      };
+      await db.personalNotes.put(created);
+      setPersonalNotes((prev) => [...prev, created]);
+      showToast(
+        data.kind === 'event'
+          ? lang === 'vi'
+            ? 'Đã thêm sự kiện mới lên Lịch!'
+            : 'Calendar event added!'
+          : lang === 'vi'
+            ? 'Đã lưu ghi chú cá nhân mới!'
+            : 'Personal note saved!',
+      );
+    }
+  };
+
+  const handleDeletePersonalNote = async (id: string) => {
+    await db.personalNotes.delete(id);
+    setPersonalNotes((prev) => prev.filter((n) => n.id !== id));
+    showToast(lang === 'vi' ? 'Đã xóa ghi chú cá nhân' : 'Personal note deleted');
   };
 
   const handleLoadSampleData = async () => {
@@ -897,6 +955,7 @@ export default function App() {
         openActionsCount={openActionsCount}
         overdueCount={overdueCount}
         momCount={moms.length}
+        personalNotesCount={personalNotes.length}
         onOpenBackupModal={() => setBackupModal({ open: true, tab: 'backup' })}
         onOpenRestoreModal={() => setBackupModal({ open: true, tab: 'restore' })}
       />
@@ -987,6 +1046,15 @@ export default function App() {
               setSelectedMomId(momId);
               setActiveTab('workspace');
             }}
+            lang={lang}
+          />
+        )}
+
+        {activeTab === 'personal' && (
+          <PersonalNotesView
+            notes={personalNotes}
+            onSaveNote={handleSavePersonalNote}
+            onDeleteNote={handleDeletePersonalNote}
             lang={lang}
           />
         )}
@@ -1082,6 +1150,7 @@ export default function App() {
         contacts={contacts}
         ccLists={ccLists}
         settings={settings}
+        personalNotes={personalNotes}
         onRestored={handleSelectiveRestored}
         onExportedToast={showToast}
         onClose={() => setBackupModal((prev) => ({ ...prev, open: false }))}
