@@ -1,10 +1,12 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
   AlertTriangle,
+  ArrowUpDown,
   Calendar,
   CalendarRange,
   Check,
   CheckSquare,
+  Clock,
   FileText,
   Pin,
   Plus,
@@ -79,6 +81,7 @@ export const PersonalNoteModal: React.FC<PersonalNoteModalProps> = ({
   const [content, setContent] = useState('');
   const [checklist, setChecklist] = useState<PersonalChecklistItem[]>([]);
   const [newTaskText, setNewTaskText] = useState('');
+  const [newTaskTime, setNewTaskTime] = useState('');
   const [pinned, setPinned] = useState(false);
   const [editorKey, setEditorKey] = useState(0);
   const [editorInit, setEditorInit] = useState('');
@@ -89,6 +92,7 @@ export const PersonalNoteModal: React.FC<PersonalNoteModalProps> = ({
     if (!isOpen) return;
     setShowConfirmClose(false);
     setNewTaskText('');
+    setNewTaskTime('');
     if (initialItem) {
       const initChecklist = Array.isArray(initialItem.checklist) ? initialItem.checklist : [];
       setKind(initialItem.kind);
@@ -168,19 +172,22 @@ export const PersonalNoteModal: React.FC<PersonalNoteModalProps> = ({
   const handleAddChecklistItem = () => {
     const raw = newTaskText.trim();
     if (!raw) return;
+    const cleanTime = newTaskTime.trim() || undefined;
     // Support pasting multiple lines into the quick-add box
     const lines = raw
       .split('\n')
       .map((l) => l.replace(/^[-•*[\]\s]+/, '').trim())
       .filter(Boolean);
     if (lines.length === 0) return;
-    const added: PersonalChecklistItem[] = lines.map((text) => ({
+    const added: PersonalChecklistItem[] = lines.map((text, idx) => ({
       id: generateId(),
       text,
       done: false,
+      ...(cleanTime && idx === 0 ? { time: cleanTime } : cleanTime && lines.length === 1 ? { time: cleanTime } : {}),
     }));
     setChecklist((prev) => [...prev, ...added]);
     setNewTaskText('');
+    setNewTaskTime('');
   };
 
   const toggleChecklistItem = (id: string) => {
@@ -195,11 +202,30 @@ export const PersonalNoteModal: React.FC<PersonalNoteModalProps> = ({
     );
   };
 
+  const updateChecklistTime = (id: string, time: string) => {
+    const clean = time.trim() || undefined;
+    setChecklist((prev) =>
+      prev.map((item) => (item.id === id ? { ...item, time: clean } : item)),
+    );
+  };
+
+  const sortChecklistByTime = () => {
+    setChecklist((prev) =>
+      [...prev].sort((a, b) => {
+        if (a.time && b.time) return a.time.localeCompare(b.time);
+        if (a.time) return -1;
+        if (b.time) return 1;
+        return 0;
+      }),
+    );
+  };
+
   const removeChecklistItem = (id: string) => {
     setChecklist((prev) => prev.filter((item) => item.id !== id));
   };
 
   const doneCount = checklist.filter((c) => c.done).length;
+  const hasTimedChecklist = checklist.some((c) => Boolean(c.time));
 
   const commitSave = async () => {
     if (!canSave || saving) return;
@@ -210,7 +236,12 @@ export const PersonalNoteModal: React.FC<PersonalNoteModalProps> = ({
       if (newTaskText.trim()) {
         finalChecklist = [
           ...checklist,
-          { id: generateId(), text: newTaskText.trim(), done: false },
+          {
+            id: generateId(),
+            text: newTaskText.trim(),
+            done: false,
+            ...(newTaskTime.trim() ? { time: newTaskTime.trim() } : {}),
+          },
         ];
       }
 
@@ -389,15 +420,59 @@ export const PersonalNoteModal: React.FC<PersonalNoteModalProps> = ({
                   <CheckSquare className="w-4 h-4 text-emerald-600" />
                   {isVi ? 'Checklist công việc cần làm (Tick trực tiếp)' : 'To-Do Checklist (Tick when done)'}
                 </span>
-                {checklist.length > 0 && (
-                  <span className="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 text-[10.5px] font-bold">
-                    {isVi ? `Xong ${doneCount}/${checklist.length}` : `${doneCount}/${checklist.length} done`}
-                  </span>
-                )}
+                <div className="flex items-center gap-1.5">
+                  {hasTimedChecklist && checklist.length > 1 && (
+                    <button
+                      type="button"
+                      onClick={sortChecklistByTime}
+                      title={isVi ? 'Sắp xếp checklist theo khung giờ tăng dần' : 'Sort checklist chronologically'}
+                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-white hover:bg-blue-50 border border-slate-200 hover:border-blue-300 text-slate-600 hover:text-blue-700 text-[10px] font-semibold transition cursor-pointer"
+                    >
+                      <ArrowUpDown className="w-2.5 h-2.5" />
+                      {isVi ? 'Xếp theo giờ' : 'Sort by time'}
+                    </button>
+                  )}
+                  {checklist.length > 0 && (
+                    <span className="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 text-[10.5px] font-bold">
+                      {isVi ? `Xong ${doneCount}/${checklist.length}` : `${doneCount}/${checklist.length} done`}
+                    </span>
+                  )}
+                </div>
               </div>
 
-              {/* Add Checklist Item Input */}
-              <div className="flex items-center gap-1.5">
+              {/* Add Checklist Item Input + Optional Time Picker */}
+              <div className="flex flex-wrap sm:flex-nowrap items-center gap-1.5">
+                <div
+                  className={`relative flex items-center rounded-lg border bg-white transition shrink-0 ${
+                    newTaskTime
+                      ? 'border-blue-300 ring-1 ring-blue-500/15'
+                      : 'border-emerald-200 hover:border-emerald-300'
+                  }`}
+                  title={isVi ? 'Chọn giờ thực hiện (tùy chọn)' : 'Optional task time'}
+                >
+                  <Clock
+                    className={`w-3.5 h-3.5 ml-2 shrink-0 pointer-events-none ${
+                      newTaskTime ? 'text-blue-600' : 'text-slate-400'
+                    }`}
+                  />
+                  <input
+                    type="time"
+                    value={newTaskTime}
+                    onChange={(e) => setNewTaskTime(e.target.value)}
+                    aria-label={isVi ? 'Giờ thực hiện công việc mới' : 'New task time'}
+                    className="pl-1 pr-1.5 py-1.5 text-xs font-semibold text-slate-700 bg-transparent focus:outline-none w-[96px] cursor-pointer"
+                  />
+                  {newTaskTime && (
+                    <button
+                      type="button"
+                      onClick={() => setNewTaskTime('')}
+                      title={isVi ? 'Xóa giờ' : 'Clear time'}
+                      className="pr-1.5 text-slate-400 hover:text-rose-500 cursor-pointer"
+                    >
+                      <X className="w-3 h-3" />
+                    </button>
+                  )}
+                </div>
                 <input
                   type="text"
                   value={newTaskText}
@@ -413,7 +488,7 @@ export const PersonalNoteModal: React.FC<PersonalNoteModalProps> = ({
                       ? 'Nhập việc cần làm rồi bấm Enter (VD: Gọi điện cho nhà cung cấp)...'
                       : 'Type a task and press Enter...'
                   }
-                  className="flex-1 px-3 py-1.5 text-xs bg-white border border-emerald-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500"
+                  className="flex-1 min-w-[160px] px-3 py-1.5 text-xs bg-white border border-emerald-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500"
                 />
                 <button
                   type="button"
@@ -427,7 +502,7 @@ export const PersonalNoteModal: React.FC<PersonalNoteModalProps> = ({
 
               {/* Checklist Rows */}
               {checklist.length > 0 && (
-                <div className="space-y-1.5 max-h-44 overflow-y-auto pr-0.5">
+                <div className="space-y-1.5 max-h-48 overflow-y-auto pr-0.5">
                   {checklist.map((item) => (
                     <div
                       key={item.id}
@@ -446,18 +521,52 @@ export const PersonalNoteModal: React.FC<PersonalNoteModalProps> = ({
                       >
                         {item.done && <Check className="w-3 h-3" />}
                       </button>
+
+                      {/* Inline Time Picker for each checklist item */}
+                      <div
+                        className={`flex items-center rounded-md border px-1.5 py-0.5 shrink-0 transition ${
+                          item.time
+                            ? item.done
+                              ? 'bg-slate-100 border-slate-200 text-slate-400'
+                              : 'bg-blue-50 border-blue-200 text-blue-700'
+                            : 'bg-slate-50 border-slate-200/80 text-slate-400 hover:border-blue-300'
+                        }`}
+                        title={isVi ? 'Chọn hoặc đổi giờ cho mục này' : 'Set or change time for this item'}
+                      >
+                        <Clock className="w-3 h-3 mr-1 shrink-0 pointer-events-none" />
+                        <input
+                          type="time"
+                          value={item.time || ''}
+                          onChange={(e) => updateChecklistTime(item.id, e.target.value)}
+                          aria-label={isVi ? `Giờ của ${item.text}` : `Time for ${item.text}`}
+                          className={`text-[11px] font-bold bg-transparent focus:outline-none w-[74px] cursor-pointer ${
+                            item.done ? 'line-through text-slate-400' : ''
+                          }`}
+                        />
+                        {item.time && (
+                          <button
+                            type="button"
+                            onClick={() => updateChecklistTime(item.id, '')}
+                            title={isVi ? 'Xóa giờ' : 'Clear time'}
+                            className="ml-0.5 text-slate-400 hover:text-rose-500 cursor-pointer"
+                          >
+                            <X className="w-2.5 h-2.5" />
+                          </button>
+                        )}
+                      </div>
+
                       <input
                         type="text"
                         value={item.text}
                         onChange={(e) => updateChecklistText(item.id, e.target.value)}
-                        className={`flex-1 text-xs bg-transparent focus:outline-none ${
+                        className={`flex-1 min-w-0 text-xs bg-transparent focus:outline-none ${
                           item.done ? 'line-through text-slate-400' : 'text-slate-800 font-medium'
                         }`}
                       />
                       <button
                         type="button"
                         onClick={() => removeChecklistItem(item.id)}
-                        className="p-1 text-slate-400 hover:text-rose-600 cursor-pointer"
+                        className="p-1 text-slate-400 hover:text-rose-600 cursor-pointer shrink-0"
                       >
                         <X className="w-3.5 h-3.5" />
                       </button>

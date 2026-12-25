@@ -20,6 +20,7 @@ export interface PersonalChecklistItem {
   id: string;
   text: string;
   done: boolean;
+  time?: string; // optional HH:mm (e.g. "09:30")
 }
 
 export interface PersonalNote {

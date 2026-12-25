@@ -9,6 +9,7 @@ import {
   ChevronRight,
   ChevronsDownUp,
   ChevronsUpDown,
+  Clock,
   Edit3,
   FilePlus2,
   Filter,
@@ -159,7 +160,7 @@ export const PersonalNotesView: React.FC<PersonalNotesViewProps> = ({
         if (fromDate && (n.endDate || n.startDate) < fromDate) return false;
         if (toDate && n.startDate > toDate) return false;
         if (q) {
-          const checklistTxt = (n.checklist || []).map((c) => c.text).join(' ');
+          const checklistTxt = (n.checklist || []).map((c) => `${c.time || ''} ${c.text}`).join(' ');
           const hay = `${n.title} ${n.category} ${richTextToPlain(n.content)} ${checklistTxt}`.toLowerCase();
           if (!hay.includes(q)) return false;
         }
@@ -428,6 +429,18 @@ export const PersonalNotesView: React.FC<PersonalNotesViewProps> = ({
                 >
                   {chk.done && <Check className="w-2.5 h-2.5" />}
                 </span>
+                {chk.time && (
+                  <span
+                    className={`inline-flex items-center gap-0.5 px-1 py-0.5 rounded text-[9.5px] font-bold shrink-0 ${
+                      chk.done
+                        ? 'bg-slate-100 text-slate-400 line-through'
+                        : 'bg-blue-50 text-blue-700 border border-blue-200/80'
+                    }`}
+                  >
+                    <Clock className="w-2.5 h-2.5" />
+                    {chk.time}
+                  </span>
+                )}
                 <span
                   className={`truncate ${
                     chk.done ? 'line-through text-slate-400' : 'text-slate-700'
@@ -1233,6 +1246,18 @@ export const PersonalNotesView: React.FC<PersonalNotesViewProps> = ({
                                     >
                                       {chk.done && <Check className="w-3 h-3" />}
                                     </span>
+                                    {chk.time && (
+                                      <span
+                                        className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[10.5px] font-bold shrink-0 ${
+                                          chk.done
+                                            ? 'bg-slate-100 text-slate-400 line-through'
+                                            : 'bg-blue-50 text-blue-700 border border-blue-200'
+                                        }`}
+                                      >
+                                        <Clock className="w-2.5 h-2.5" />
+                                        {chk.time}
+                                      </span>
+                                    )}
                                     <span
                                       className={`leading-snug ${
                                         chk.done ? 'line-through text-slate-400' : 'text-slate-800 font-medium'
