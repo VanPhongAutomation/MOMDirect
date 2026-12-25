@@ -15,6 +15,7 @@ import {
 } from '../types/mom';
 import { buildPdfFileName, formatDisplayDate, isMatterOverdue } from './exportHelpers';
 import { generateMonogramLogoPng } from './imageUtils';
+import { richTextToPdfMake } from './richText';
 
 export interface PdfRenderOptions {
   lang: AppLanguage;
@@ -472,14 +473,11 @@ function buildDocDefinition(
           const stStyle = STATUS_COLORS[m.status] || STATUS_COLORS.OPEN;
           const overdue = isMatterOverdue(m);
 
-          const contentStack: Content[] = [
-            {
-              text: m.content || '—',
-              fontSize: 8.2,
-              color: '#0F172A',
-              lineHeight: 1.35,
-            },
-          ];
+          const contentStack: Content[] = richTextToPdfMake(m.content, {
+            fontSize: 8.2,
+            color: '#0F172A',
+            lineHeight: 1.35,
+          });
 
           if (options.includePhotos && m.photos && m.photos.length > 0) {
             m.photos.forEach((p) => {

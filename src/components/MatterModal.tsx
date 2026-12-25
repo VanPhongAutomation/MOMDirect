@@ -3,10 +3,8 @@ import {
   Camera,
   ClipboardPaste,
   ImagePlus,
-  ListPlus,
   Maximize2,
   Minimize2,
-  Minus,
   Trash2,
   X,
 } from 'lucide-react';
@@ -21,6 +19,8 @@ import type {
   MatterStatus,
 } from '../types/mom';
 import { optimizeImageFile } from '../utils/imageUtils';
+import { richTextToPlain } from '../utils/richText';
+import { RichTextEditor } from './RichTextEditor';
 
 interface MatterModalProps {
   isOpen: boolean;
@@ -47,7 +47,6 @@ export const MatterModal: React.FC<MatterModalProps> = ({
 }) => {
   const t = getTranslations(lang);
   const fileInputRef = useRef<HTMLInputElement>(null);
-  const textareaRef = useRef<HTMLTextAreaElement>(null);
 
   const distinctCompanies = useMemo(() => {
     const set = new Set<string>();
@@ -64,6 +63,8 @@ export const MatterModal: React.FC<MatterModalProps> = ({
   const [startDate, setStartDate] = useState(defaultStartDate);
   const [endDate, setEndDate] = useState(defaultStartDate);
   const [content, setContent] = useState('');
+  const [editorSessionKey, setEditorSessionKey] = useState(0);
+  const [editorInitialContent, setEditorInitialContent] = useState('');
   const [photos, setPhotos] = useState<MatterPhoto[]>([]);
   const [isDragging, setIsDragging] = useState(false);
   const [processingImg, setProcessingImg] = useState(false);
@@ -79,6 +80,7 @@ export const MatterModal: React.FC<MatterModalProps> = ({
       setStartDate(initialMatter.startDate || defaultStartDate);
       setEndDate(initialMatter.endDate || defaultStartDate);
       setContent(initialMatter.content);
+      setEditorInitialContent(initialMatter.content);
       setPhotos(initialMatter.photos || []);
     } else {
       const firstComp = distinctCompanies[0] || 'General';
@@ -93,11 +95,10 @@ export const MatterModal: React.FC<MatterModalProps> = ({
       setStartDate(start);
       setEndDate(d.toISOString().slice(0, 10));
       setContent('');
+      setEditorInitialContent('');
       setPhotos([]);
     }
-    setTimeout(() => {
-      textareaRef.current?.focus();
-    }, 60);
+    setEditorSessionKey((k) => k + 1);
   }, [isOpen, initialMatter, defaultStartDate, distinctCompanies, attendees]);
 
   // Dynamic PIC suggestions matching original fMain logic: attendees of selected Scope first!
@@ -157,7 +158,7 @@ export const MatterModal: React.FC<MatterModalProps> = ({
   if (!isOpen) return null;
 
   const commitSave = () => {
-    if (!content.trim()) return;
+    if (!richTextToPlain(content).trim()) return;
     onSave(
       {
         scope: scope.trim() || 'General',
@@ -179,28 +180,8 @@ export const MatterModal: React.FC<MatterModalProps> = ({
     commitSave();
   };
 
-  const insertPrefix = (prefix: string) => {
-    const el = textareaRef.current;
-    if (!el) {
-      setContent((prev) => (prev ? `${prev}\n${prefix}` : prefix));
-      return;
-    }
-    const start = el.selectionStart ?? content.length;
-    const end = el.selectionEnd ?? content.length;
-    const before = content.slice(0, start);
-    const after = content.slice(end);
-    const needsNewline = before.length > 0 && !before.endsWith('\n');
-    const inserted = `${needsNewline ? '\n' : ''}${prefix}`;
-    const next = `${before}${inserted}${after}`;
-    setContent(next);
-    setTimeout(() => {
-      el.focus();
-      const pos = before.length + inserted.length;
-      el.setSelectionRange(pos, pos);
-    }, 0);
-  };
-
-  const lineCount = content ? content.split('\n').length : 0;
+  const plainContent = richTextToPlain(content);
+  const lineCount = plainContent ? plainContent.split('\n').length : 0;
 
   return (
     <div
@@ -265,61 +246,42 @@ export const MatterModal: React.FC<MatterModalProps> = ({
 
         {/* Main 2-Column Body */}
         <div className="flex-1 min-h-0 flex flex-col lg:flex-row overflow-y-auto lg:overflow-hidden">
-          {/* LEFT: Spacious Writing Canvas */}
+          {/* LEFT: Spacious Rich Text Writing Canvas */}
           <div className="flex-1 min-w-0 p-5 sm:p-6 flex flex-col bg-white lg:border-r border-slate-200">
             <div className="flex flex-wrap items-center justify-between gap-2 mb-2 shrink-0">
               <label className="text-xs font-bold text-slate-800 uppercase tracking-wide">
                 {t.editor.content} <span className="text-rose-500">*</span>
               </label>
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => insertPrefix('• ')}
-                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-blue-50 hover:bg-blue-100 text-[11px] font-semibold text-blue-700 transition cursor-pointer"
-                >
-                  <ListPlus className="w-3.5 h-3.5" />
-                  {lang === 'vi' ? 'Gạch đầu dòng (•)' : 'Bullet (•)'}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => insertPrefix('- ')}
-                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-slate-100 hover:bg-slate-200 text-[11px] font-semibold text-slate-700 transition cursor-pointer"
-                >
-                  <Minus className="w-3 h-3" />
-                  {lang === 'vi' ? 'Ý phụ (-)' : 'Sub-item (-)'}
-                </button>
-              </div>
+              <span className="text-[11px] text-slate-400">
+                {lang === 'vi'
+                  ? 'Hỗ trợ In đậm, Nghiêng, Gạch chân, Màu chữ, Highlight & Danh sách (đồng bộ ra PDF)'
+                  : 'Bold, Italic, Underline, Text Color, Highlight & Lists (synced to PDF)'}
+              </span>
             </div>
 
-            <textarea
-              ref={textareaRef}
-              required
-              value={content}
-              onChange={(e) => setContent(e.target.value)}
-              onKeyDown={(e) => {
-                if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
-                  e.preventDefault();
-                  commitSave();
-                }
-              }}
+            <RichTextEditor
+              key={editorSessionKey}
+              initialValue={editorInitialContent}
+              onChange={setContent}
+              onCtrlEnter={commitSave}
               placeholder={
                 lang === 'vi'
-                  ? 'Mô tả chi tiết vấn đề đã thảo luận, quyết định hoặc yêu cầu hành động...\n\n• Ý chính 1...\n- Chi tiết thực hiện...\n• Ý chính 2...'
-                  : 'Write detailed discussion notes, decisions, or required action items...\n\n• Key point 1...\n- Action detail...'
+                  ? 'Mô tả chi tiết vấn đề đã thảo luận, quyết định hoặc yêu cầu hành động...\n\nBôi đen chữ để đổi màu, tô nền Highlight, in đậm hoặc tạo danh sách.'
+                  : 'Write detailed discussion notes, decisions, or required action items...\n\nSelect text to format with bold, colors, highlights, or lists.'
               }
-              className="flex-1 w-full min-h-[280px] lg:min-h-0 px-4 py-3.5 text-[14.5px] text-slate-900 bg-slate-50/50 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 focus:bg-white leading-relaxed resize-none"
+              lang={lang}
             />
 
             <div className="mt-2 flex items-center justify-between text-[11px] text-slate-400 shrink-0">
               <span>
                 {lang === 'vi'
-                  ? `${lineCount} dòng • ${content.length} ký tự`
-                  : `${lineCount} line(s) • ${content.length} chars`}
+                  ? `${lineCount} dòng • ${plainContent.length} ký tự`
+                  : `${lineCount} line(s) • ${plainContent.length} chars`}
               </span>
               <span className="hidden sm:inline">
                 {lang === 'vi'
-                  ? 'Mẹo: Nhấn Ctrl+Enter để lưu nhanh • Ctrl+V để dán ảnh'
-                  : 'Tip: Ctrl+Enter to save • Ctrl+V to paste image'}
+                  ? 'Mẹo: Ctrl+B/I/U định dạng • Ctrl+Enter lưu nhanh • Ctrl+V dán ảnh'
+                  : 'Tip: Ctrl+B/I/U format • Ctrl+Enter save • Ctrl+V paste image'}
               </span>
             </div>
           </div>
@@ -600,7 +562,8 @@ export const MatterModal: React.FC<MatterModalProps> = ({
           </button>
           <button
             type="submit"
-            className="px-5 py-2 rounded-lg text-sm font-semibold bg-blue-700 hover:bg-blue-800 text-white shadow-sm transition cursor-pointer"
+            disabled={!plainContent.trim()}
+            className="px-5 py-2 rounded-lg text-sm font-semibold bg-blue-700 hover:bg-blue-800 disabled:opacity-40 text-white shadow-sm transition cursor-pointer"
           >
             {t.common.save}
           </button>

@@ -1,4 +1,5 @@
 import type { Attendee, Matter, MOM } from '../types/mom';
+import { richTextToPlain } from './richText';
 
 export type TranslateDirection = 'vi-en' | 'en-vi';
 export type TranslateEngine = 'free' | 'gemini' | 'openai';
@@ -207,7 +208,7 @@ export async function translateMomContent(
     draft.attendeePositions[a.id] = a.position;
   });
   matters.forEach((m) => {
-    draft.matterContents[m.id] = m.content;
+    draft.matterContents[m.id] = richTextToPlain(m.content);
     m.photos?.forEach((p) => {
       if (p.caption) draft.photoCaptions[`${m.id}:${p.id}`] = p.caption;
     });
@@ -227,7 +228,8 @@ export async function translateMomContent(
   }
   if (options.includeMatters) {
     matters.forEach((m) => {
-      if (m.content?.trim()) payload[`mat:${m.id}`] = m.content;
+      const plain = richTextToPlain(m.content);
+      if (plain.trim()) payload[`mat:${m.id}`] = plain;
     });
   }
   if (options.includePhotoCaptions) {

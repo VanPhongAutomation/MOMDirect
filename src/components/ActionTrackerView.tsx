@@ -11,7 +11,9 @@ import {
 import { getTranslations } from '../i18n/translations';
 import type { AppLanguage, Matter, MatterSeverity, MatterStatus, MOM } from '../types/mom';
 import { formatDisplayDate, isMatterOverdue } from '../utils/exportHelpers';
+import { richTextToPlain } from '../utils/richText';
 import { MatterStatusBadge, SeverityBadge } from './Badges';
+import { RichTextDisplay } from './RichTextDisplay';
 
 interface ActionTrackerViewProps {
   moms: MOM[];
@@ -66,7 +68,7 @@ export const ActionTrackerView: React.FC<ActionTrackerViewProps> = ({
         if (sevFilter !== 'ALL' && item.severity !== sevFilter) return false;
         if (onlyOverdue && !isMatterOverdue(item)) return false;
         if (q) {
-          const hay = `${item.scope} ${item.pic} ${item.content} ${mom?.project || ''} ${mom?.title || ''}`.toLowerCase();
+          const hay = `${item.scope} ${item.pic} ${richTextToPlain(item.content)} ${mom?.project || ''} ${mom?.title || ''}`.toLowerCase();
           if (!hay.includes(q)) return false;
         }
         return true;
@@ -238,8 +240,8 @@ export const ActionTrackerView: React.FC<ActionTrackerViewProps> = ({
                         <td className="px-2 py-3 align-top text-center">
                           <SeverityBadge severity={item.severity} />
                         </td>
-                        <td className="px-3 py-3 align-top whitespace-pre-line text-slate-800 leading-relaxed max-w-md">
-                          {item.content}
+                        <td className="px-3 py-3 align-top text-slate-800 max-w-md">
+                          <RichTextDisplay value={item.content} />
                         </td>
                         <td className="px-3 py-3 align-top font-medium text-slate-700">{item.pic}</td>
                         <td className="px-2 py-3 align-top text-center">

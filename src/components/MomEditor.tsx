@@ -48,6 +48,8 @@ import {
 import { MatterStatusBadge, SeverityBadge } from './Badges';
 import { ContactPickerModal } from './ContactPickerModal';
 import { MatterModal } from './MatterModal';
+import { RichTextDisplay } from './RichTextDisplay';
+import { richTextToPlain } from '../utils/richText';
 
 interface MomEditorProps {
   mom: MOM;
@@ -139,7 +141,7 @@ export const MomEditor: React.FC<MomEditorProps> = ({
       if (matterStatusFilter !== 'ALL' && m.status !== matterStatusFilter) return false;
       if (matterSevFilter !== 'ALL' && m.severity !== matterSevFilter) return false;
       if (q) {
-        const hay = `${m.scope} ${m.pic} ${m.content}`.toLowerCase();
+        const hay = `${m.scope} ${m.pic} ${richTextToPlain(m.content)}`.toLowerCase();
         if (!hay.includes(q)) return false;
       }
       return true;
@@ -897,7 +899,7 @@ export const MomEditor: React.FC<MomEditorProps> = ({
                           </td>
 
                           <td className="px-3 py-3 align-top">
-                            <div className="whitespace-pre-line text-slate-800 leading-relaxed">{m.content}</div>
+                            <RichTextDisplay value={m.content} className="text-slate-800" />
                             {m.photos && m.photos.length > 0 && (
                               <div className="mt-2 flex flex-wrap gap-2">
                                 {m.photos.map((photo) => (

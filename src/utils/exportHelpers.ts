@@ -1,4 +1,5 @@
 import type { AppLanguage, Attendee, CCEntry, Matter, MOM } from '../types/mom';
+import { richTextToPlain } from './richText';
 
 export function isMatterOverdue(matter: Matter): boolean {
   if (matter.status === 'CLOSED' || !matter.endDate) return false;
@@ -65,7 +66,7 @@ export function buildEmailBody(mom: MOM, attendees: Attendee[], matters: Matter[
     if (openItems.length > 0) {
       lines.push(`Tóm tắt các hạng mục cần theo dõi (${openItems.length} mục OPEN/PENDING):`);
       openItems.forEach((m, idx) => {
-        const firstLine = m.content.split('\n')[0];
+        const firstLine = richTextToPlain(m.content).split('\n')[0];
         lines.push(
           `${idx + 1}. [${m.status} | ${m.severity}] (${m.scope} — PIC: ${m.pic || 'N/A'}, Hạn: ${formatDisplayDate(m.endDate, 'vi')}): ${firstLine}`,
         );
@@ -96,7 +97,7 @@ export function buildEmailBody(mom: MOM, attendees: Attendee[], matters: Matter[
   if (openItems.length > 0) {
     lines.push(`Summary of Active Action Items (${openItems.length} OPEN/PENDING):`);
     openItems.forEach((m, idx) => {
-      const firstLine = m.content.split('\n')[0];
+      const firstLine = richTextToPlain(m.content).split('\n')[0];
       lines.push(
         `${idx + 1}. [${m.status} | ${m.severity}] (${m.scope} — PIC: ${m.pic || 'N/A'}, Due: ${formatDisplayDate(m.endDate, 'en')}): ${firstLine}`,
       );
@@ -140,7 +141,7 @@ export function buildMarkdownExport(mom: MOM, attendees: Attendee[], matters: Ma
   lines.push('| # | Scope | Severity | Content | PIC | Start | Due | Status |');
   lines.push('|---|---|---|---|---|---|---|---|');
   matters.forEach((m, i) => {
-    const cleanContent = m.content.replace(/\n/g, '<br/>').replace(/\|/g, '\\|');
+    const cleanContent = richTextToPlain(m.content).replace(/\n/g, '<br/>').replace(/\|/g, '\\|');
     lines.push(
       `| ${i + 1} | ${m.scope} | ${m.severity} | ${cleanContent} | ${m.pic} | ${m.startDate} | ${m.endDate} | ${m.status} |`,
     );
@@ -175,7 +176,7 @@ export function buildMattersCsv(mom: MOM, matters: Matter[]): string {
       m.pic,
       m.startDate,
       m.endDate,
-      m.content,
+      richTextToPlain(m.content),
     ]
       .map((c) => esc(String(c)))
       .join(','),

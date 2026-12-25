@@ -28,6 +28,7 @@ import {
   type PdfRenderOptions,
 } from '../utils/pdfGenerator';
 import { MatterStatusBadge, SeverityBadge } from './Badges';
+import { RichTextDisplay } from './RichTextDisplay';
 
 interface PdfPreviewModalProps {
   isOpen: boolean;
@@ -601,7 +602,7 @@ export const PdfPreviewModal: React.FC<PdfPreviewModalProps> = ({
                           <SeverityBadge severity={m.severity} />
                         </td>
                         <td className="px-2.5 py-2 border border-slate-200 align-top">
-                          <div className="whitespace-pre-line leading-relaxed text-slate-800">{m.content}</div>
+                          <RichTextDisplay value={m.content} className="text-slate-800" />
                           {includePhotos && m.photos?.length > 0 && (
                             <div className="mt-2 flex flex-wrap gap-2">
                               {m.photos.map((p) => (

@@ -19,6 +19,7 @@ import {
   type TranslateEngine,
   translateMomContent,
 } from '../utils/translator';
+import { RichTextDisplay } from './RichTextDisplay';
 
 interface TranslateModalProps {
   isOpen: boolean;
@@ -489,7 +490,7 @@ export const TranslateModal: React.FC<TranslateModalProps> = ({
                         <div className="text-[10px] font-bold text-slate-400 mb-1">
                           #{idx + 1} • {m.scope} ({m.pic})
                         </div>
-                        <div className="whitespace-pre-line text-slate-700 leading-relaxed">{m.content}</div>
+                        <RichTextDisplay value={m.content} className="text-slate-700" />
                       </div>
                       <div>
                         <div className="text-[10px] font-bold text-blue-600 mb-1">
