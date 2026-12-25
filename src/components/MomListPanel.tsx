@@ -1,11 +1,18 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   AlertCircle,
   Calendar,
   ChevronDown,
+  ChevronRight,
+  ChevronsDownUp,
+  ChevronsUpDown,
   FilePlus2,
+  FileText,
   Filter,
+  Folder,
   FolderKanban,
+  FolderOpen,
+  List,
   Search,
   Sparkles,
   Trash2,
@@ -17,6 +24,8 @@ import type { AppLanguage, ForUseType, Matter, MOM, MOMTemplate } from '../types
 import { formatDisplayDate, isMatterOverdue } from '../utils/exportHelpers';
 import { ForUseBadge } from './Badges';
 
+type ViewMode = 'date_tree' | 'project_tree' | 'list';
+
 interface MomListPanelProps {
   moms: MOM[];
   allMatters: Matter[];
@@ -25,6 +34,40 @@ interface MomListPanelProps {
   onCreateFromTemplate: (template: MOMTemplate) => void;
   onOpenBulkDelete: () => void;
   lang: AppLanguage;
+}
+
+const MONTH_NAMES_EN = [
+  'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
+  'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec',
+];
+
+function parseDateParts(dateStr?: string): { year: string; month: string; day: string; full: string } {
+  if (!dateStr || !/^\d{4}-\d{2}-\d{2}/.test(dateStr)) {
+    return { year: 'Other', month: '00', day: '00', full: 'No Date' };
+  }
+  const [year, month, day] = dateStr.slice(0, 10).split('-');
+  return { year, month, day, full: `${year}-${month}-${day}` };
+}
+
+function formatMonthLabel(year: string, month: string, lang: AppLanguage): string {
+  if (month === '00') return lang === 'vi' ? 'Chưa đặt ngày' : 'Undated';
+  const mNum = parseInt(month, 10);
+  if (lang === 'vi') return `Tháng ${month}`;
+  return `${MONTH_NAMES_EN[(mNum - 1) % 12] || month} ${year}`;
+}
+
+function formatDayLabel(fullDate: string, lang: AppLanguage): string {
+  if (fullDate === 'No Date') return lang === 'vi' ? 'Không rõ ngày' : 'No Date';
+  const [y, m, d] = fullDate.split('-');
+  const dt = new Date(Number(y), Number(m) - 1, Number(d));
+  const weekdaysVi = ['CN', 'T2', 'T3', 'T4', 'T5', 'T6', 'T7'];
+  const weekdaysEn = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+  const wd = Number.isNaN(dt.getTime())
+    ? ''
+    : lang === 'vi'
+      ? ` (${weekdaysVi[dt.getDay()]})`
+      : ` (${weekdaysEn[dt.getDay()]})`;
+  return lang === 'vi' ? `${d}/${m}${wd}` : `${m}/${d}${wd}`;
 }
 
 export const MomListPanel: React.FC<MomListPanelProps> = ({
@@ -37,12 +80,25 @@ export const MomListPanel: React.FC<MomListPanelProps> = ({
   lang,
 }) => {
   const t = getTranslations(lang);
+  const isVi = lang === 'vi';
+
+  const [viewMode, setViewMode] = useState<ViewMode>(() => {
+    const saved = localStorage.getItem('mom_direct_list_view');
+    if (saved === 'date_tree' || saved === 'project_tree' || saved === 'list') return saved;
+    return 'date_tree';
+  });
   const [search, setSearch] = useState('');
   const [forUseFilter, setForUseFilter] = useState<'All' | ForUseType>('All');
   const [fromDate, setFromDate] = useState('');
   const [toDate, setToDate] = useState('');
   const [showFilters, setShowFilters] = useState(false);
   const [showTemplateModal, setShowTemplateModal] = useState(false);
+  const [expandedNodes, setExpandedNodes] = useState<Set<string>>(new Set());
+
+  const handleSetViewMode = (mode: ViewMode) => {
+    setViewMode(mode);
+    localStorage.setItem('mom_direct_list_view', mode);
+  };
 
   const matterStatsByMom = useMemo(() => {
     const map = new Map<string, { open: number; pending: number; overdue: number; total: number }>();
@@ -73,7 +129,248 @@ export const MomListPanel: React.FC<MomListPanelProps> = ({
       .sort((a, b) => (b.meetingDate || '').localeCompare(a.meetingDate || '') || b.updatedAt.localeCompare(a.updatedAt));
   }, [moms, search, forUseFilter, fromDate, toDate]);
 
+  // Build Year -> Month -> Day tree
+  const dateTree = useMemo(() => {
+    const yearMap = new Map<
+      string,
+      {
+        year: string;
+        count: number;
+        months: Map<
+          string,
+          {
+            key: string;
+            month: string;
+            count: number;
+            days: Map<string, { key: string; fullDate: string; moms: MOM[] }>;
+          }
+        >;
+      }
+    >();
+
+    for (const mom of filteredMoms) {
+      const { year, month, full } = parseDateParts(mom.meetingDate);
+      const yKey = `y:${year}`;
+      const mKey = `m:${year}-${month}`;
+      const dKey = `d:${full}`;
+
+      let yNode = yearMap.get(yKey);
+      if (!yNode) {
+        yNode = { year, count: 0, months: new Map() };
+        yearMap.set(yKey, yNode);
+      }
+      yNode.count += 1;
+
+      let mNode = yNode.months.get(mKey);
+      if (!mNode) {
+        mNode = { key: mKey, month, count: 0, days: new Map() };
+        yNode.months.set(mKey, mNode);
+      }
+      mNode.count += 1;
+
+      let dNode = mNode.days.get(dKey);
+      if (!dNode) {
+        dNode = { key: dKey, fullDate: full, moms: [] };
+        mNode.days.set(dKey, dNode);
+      }
+      dNode.moms.push(mom);
+    }
+
+    return Array.from(yearMap.entries())
+      .sort(([a], [b]) => b.localeCompare(a))
+      .map(([yKey, yVal]) => ({
+        key: yKey,
+        year: yVal.year,
+        count: yVal.count,
+        months: Array.from(yVal.months.values())
+          .sort((a, b) => b.month.localeCompare(a.month))
+          .map((mVal) => ({
+            ...mVal,
+            days: Array.from(mVal.days.values()).sort((a, b) => b.fullDate.localeCompare(a.fullDate)),
+          })),
+      }));
+  }, [filteredMoms]);
+
+  // Build Project -> Year-Month tree
+  const projectTree = useMemo(() => {
+    const projMap = new Map<
+      string,
+      {
+        key: string;
+        project: string;
+        count: number;
+        months: Map<string, { key: string; year: string; month: string; moms: MOM[] }>;
+      }
+    >();
+
+    for (const mom of filteredMoms) {
+      const project = (mom.project || 'NOTE').trim() || 'NOTE';
+      const { year, month } = parseDateParts(mom.meetingDate);
+      const pKey = `p:${project}`;
+      const pmKey = `pm:${project}:${year}-${month}`;
+
+      let pNode = projMap.get(pKey);
+      if (!pNode) {
+        pNode = { key: pKey, project, count: 0, months: new Map() };
+        projMap.set(pKey, pNode);
+      }
+      pNode.count += 1;
+
+      let mNode = pNode.months.get(pmKey);
+      if (!mNode) {
+        mNode = { key: pmKey, year, month, moms: [] };
+        pNode.months.set(pmKey, mNode);
+      }
+      mNode.moms.push(mom);
+    }
+
+    return Array.from(projMap.values())
+      .sort((a, b) => a.project.localeCompare(b.project))
+      .map((pVal) => ({
+        ...pVal,
+        months: Array.from(pVal.months.values()).sort((a, b) =>
+          `${b.year}-${b.month}`.localeCompare(`${a.year}-${a.month}`),
+        ),
+      }));
+  }, [filteredMoms]);
+
+  // Collect all node keys for Expand/Collapse All
+  const allTreeKeys = useMemo(() => {
+    const keys: string[] = [];
+    if (viewMode === 'date_tree') {
+      dateTree.forEach((y) => {
+        keys.push(y.key);
+        y.months.forEach((m) => {
+          keys.push(m.key);
+          m.days.forEach((d) => keys.push(d.key));
+        });
+      });
+    } else if (viewMode === 'project_tree') {
+      projectTree.forEach((p) => {
+        keys.push(p.key);
+        p.months.forEach((m) => keys.push(m.key));
+      });
+    }
+    return keys;
+  }, [viewMode, dateTree, projectTree]);
+
+  // Auto-expand the branch containing the currently selected MOM (or latest MOM on mount)
+  useEffect(() => {
+    const targetMom = moms.find((m) => m.id === selectedMomId) || filteredMoms[0];
+    if (!targetMom) return;
+    const { year, month, full } = parseDateParts(targetMom.meetingDate);
+    const project = (targetMom.project || 'NOTE').trim() || 'NOTE';
+
+    setExpandedNodes((prev) => {
+      const next = new Set(prev);
+      next.add(`y:${year}`);
+      next.add(`m:${year}-${month}`);
+      next.add(`d:${full}`);
+      next.add(`p:${project}`);
+      next.add(`pm:${project}:${year}-${month}`);
+      return next;
+    });
+  }, [selectedMomId, moms.length]);
+
+  const isForceExpanded = Boolean(search.trim()) || Boolean(fromDate) || Boolean(toDate);
+
+  const isNodeOpen = (key: string) => isForceExpanded || expandedNodes.has(key);
+
+  const toggleNode = (key: string) => {
+    setExpandedNodes((prev) => {
+      const next = new Set(prev);
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
+      return next;
+    });
+  };
+
+  const handleExpandAll = () => {
+    setExpandedNodes(new Set(allTreeKeys));
+  };
+
+  const handleCollapseAll = () => {
+    setExpandedNodes(new Set());
+  };
+
   const hasActiveFilters = forUseFilter !== 'All' || !!fromDate || !!toDate;
+
+  const renderMomCard = (mom: MOM, compact = false) => {
+    const isSelected = mom.id === selectedMomId;
+    const stats = matterStatsByMom.get(mom.id) || { open: 0, pending: 0, overdue: 0, total: 0 };
+
+    return (
+      <button
+        key={mom.id}
+        type="button"
+        onClick={() => onSelectMom(mom.id)}
+        className={`w-full text-left transition cursor-pointer ${
+          compact
+            ? `px-2.5 py-2 rounded-lg border ${
+                isSelected
+                  ? 'bg-blue-50 border-blue-300 shadow-2xs'
+                  : 'bg-white border-slate-100 hover:bg-slate-50 hover:border-slate-200'
+              }`
+            : `px-3.5 py-3 border-l-3 ${
+                isSelected
+                  ? 'bg-blue-50/70 border-l-blue-700'
+                  : 'bg-white border-l-transparent hover:bg-slate-50'
+              }`
+        }`}
+      >
+        <div className="flex items-center justify-between gap-1.5 mb-1">
+          <span className="inline-flex items-center gap-1 text-[10px] font-bold text-blue-800 bg-blue-100/70 px-1.5 py-0.5 rounded truncate max-w-[130px] font-mono">
+            {compact && <FileText className="w-2.5 h-2.5 shrink-0" />}
+            <span className="truncate">{mom.project || 'NOTE'}</span>
+          </span>
+          <ForUseBadge forUse={mom.forUse} />
+        </div>
+
+        <div className="text-[12.5px] font-semibold text-slate-900 line-clamp-2 leading-snug">
+          {mom.title || '(Untitled MOM)'}
+        </div>
+
+        <div className="mt-1.5 flex items-center justify-between text-[10.5px] text-slate-500">
+          {!compact && (
+            <span className="flex items-center gap-1 truncate">
+              <Calendar className="w-3 h-3 shrink-0" />
+              {formatDisplayDate(mom.meetingDate, lang)}
+            </span>
+          )}
+          <span className="flex items-center gap-1 truncate max-w-[140px]">
+            <User className="w-3 h-3 shrink-0" />
+            <span className="truncate">{mom.pm || '—'}</span>
+          </span>
+          {compact && (
+            <span className="text-[10px] text-slate-400 shrink-0">
+              {mom.startTime || formatDisplayDate(mom.meetingDate, lang)}
+            </span>
+          )}
+        </div>
+
+        {(stats.open > 0 || stats.pending > 0 || stats.overdue > 0) && (
+          <div className="mt-1.5 flex flex-wrap items-center gap-1">
+            {stats.open > 0 && (
+              <span className="px-1.5 py-0.5 rounded text-[9.5px] font-semibold bg-amber-50 text-amber-700 border border-amber-200">
+                {stats.open} {t.momList.openCount}
+              </span>
+            )}
+            {stats.pending > 0 && (
+              <span className="px-1.5 py-0.5 rounded text-[9.5px] font-semibold bg-rose-50 text-rose-700 border border-rose-200">
+                {stats.pending} {t.momList.pendingCount}
+              </span>
+            )}
+            {stats.overdue > 0 && (
+              <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded text-[9.5px] font-semibold bg-rose-600 text-white">
+                <AlertCircle className="w-2.5 h-2.5" />
+                {stats.overdue} {t.common.overdue}
+              </span>
+            )}
+          </div>
+        )}
+      </button>
+    );
+  };
 
   return (
     <div className="w-80 shrink-0 bg-white border-r border-slate-200 flex flex-col h-full">
@@ -117,7 +414,7 @@ export const MomListPanel: React.FC<MomListPanelProps> = ({
                 ? 'bg-blue-50 border-blue-200 text-blue-700'
                 : 'bg-slate-50 border-slate-200 text-slate-600 hover:bg-slate-100'
             }`}
-            title={lang === 'vi' ? 'Bộ lọc danh sách' : 'Filter list'}
+            title={isVi ? 'Bộ lọc danh sách' : 'Filter list'}
           >
             <Filter className="w-4 h-4" />
           </button>
@@ -126,10 +423,76 @@ export const MomListPanel: React.FC<MomListPanelProps> = ({
             disabled={moms.length === 0}
             onClick={onOpenBulkDelete}
             className="p-1.5 rounded-lg border border-slate-200 bg-slate-50 text-slate-500 hover:bg-rose-50 hover:border-rose-200 hover:text-rose-600 disabled:opacity-40 text-xs transition cursor-pointer"
-            title={lang === 'vi' ? 'Xóa nhanh MOM theo bộ lọc' : 'Bulk delete MOMs by filter'}
+            title={isVi ? 'Xóa nhanh MOM theo bộ lọc' : 'Bulk delete MOMs by filter'}
           >
             <Trash2 className="w-4 h-4" />
           </button>
+        </div>
+
+        {/* View Mode Switcher (Date Tree / Project Tree / Flat List) + Expand/Collapse */}
+        <div className="flex items-center justify-between gap-1.5">
+          <div className="flex-1 grid grid-cols-3 bg-slate-100 p-0.5 rounded-lg text-[10.5px] font-semibold">
+            <button
+              type="button"
+              onClick={() => handleSetViewMode('date_tree')}
+              title={isVi ? 'Cây thư mục: Năm → Tháng → Ngày' : 'Tree: Year → Month → Day'}
+              className={`py-1 px-1.5 rounded-md flex items-center justify-center gap-1 transition cursor-pointer ${
+                viewMode === 'date_tree'
+                  ? 'bg-white text-blue-800 shadow-2xs'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              <Calendar className="w-3 h-3 shrink-0" />
+              <span className="truncate">{isVi ? 'Ngày' : 'Date'}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => handleSetViewMode('project_tree')}
+              title={isVi ? 'Cây thư mục: Mã dự án → Tháng' : 'Tree: Project → Month'}
+              className={`py-1 px-1.5 rounded-md flex items-center justify-center gap-1 transition cursor-pointer ${
+                viewMode === 'project_tree'
+                  ? 'bg-white text-blue-800 shadow-2xs'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              <FolderKanban className="w-3 h-3 shrink-0" />
+              <span className="truncate">{isVi ? 'Dự án' : 'Project'}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => handleSetViewMode('list')}
+              title={isVi ? 'Danh sách tổng hợp' : 'Flat list'}
+              className={`py-1 px-1.5 rounded-md flex items-center justify-center gap-1 transition cursor-pointer ${
+                viewMode === 'list'
+                  ? 'bg-white text-blue-800 shadow-2xs'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              <List className="w-3 h-3 shrink-0" />
+              <span className="truncate">{isVi ? 'Tất cả' : 'List'}</span>
+            </button>
+          </div>
+
+          {viewMode !== 'list' && allTreeKeys.length > 0 && (
+            <div className="flex items-center gap-0.5 shrink-0">
+              <button
+                type="button"
+                onClick={handleExpandAll}
+                title={isVi ? 'Mở rộng tất cả thư mục' : 'Expand all folders'}
+                className="p-1 rounded hover:bg-slate-100 text-slate-500 hover:text-slate-800 cursor-pointer"
+              >
+                <ChevronsUpDown className="w-3.5 h-3.5" />
+              </button>
+              <button
+                type="button"
+                onClick={handleCollapseAll}
+                title={isVi ? 'Thu gọn tất cả thư mục' : 'Collapse all folders'}
+                className="p-1 rounded hover:bg-slate-100 text-slate-500 hover:text-slate-800 cursor-pointer"
+              >
+                <ChevronsDownUp className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          )}
         </div>
 
         {/* Collapsible Date & Type Filter */}
@@ -188,75 +551,199 @@ export const MomListPanel: React.FC<MomListPanelProps> = ({
         )}
       </div>
 
-      {/* MOM Cards List */}
-      <div className="flex-1 overflow-y-auto divide-y divide-slate-100">
+      {/* Explorer Body */}
+      <div className="flex-1 overflow-y-auto">
         {filteredMoms.length === 0 ? (
           <div className="p-8 text-center">
             <FolderKanban className="w-9 h-9 text-slate-300 mx-auto mb-2" />
             <div className="text-sm font-semibold text-slate-600">{t.momList.noMoms}</div>
             <p className="text-xs text-slate-400 mt-1">{t.momList.noMomsHint}</p>
           </div>
+        ) : viewMode === 'list' ? (
+          <div className="divide-y divide-slate-100">
+            {filteredMoms.map((mom) => renderMomCard(mom, false))}
+          </div>
+        ) : viewMode === 'date_tree' ? (
+          /* TREE VIEW 1: Year -> Month -> Day */
+          <div className="p-2 space-y-1">
+            {dateTree.map((yNode) => {
+              const yOpen = isNodeOpen(yNode.key);
+              return (
+                <div key={yNode.key} className="select-none">
+                  {/* Year folder */}
+                  <button
+                    type="button"
+                    onClick={() => toggleNode(yNode.key)}
+                    className="w-full flex items-center justify-between px-2 py-1.5 rounded-lg hover:bg-slate-100 text-xs font-bold text-slate-800 transition cursor-pointer"
+                  >
+                    <span className="flex items-center gap-1.5">
+                      {yOpen ? (
+                        <ChevronDown className="w-3.5 h-3.5 text-slate-400" />
+                      ) : (
+                        <ChevronRight className="w-3.5 h-3.5 text-slate-400" />
+                      )}
+                      {yOpen ? (
+                        <FolderOpen className="w-4 h-4 text-amber-500" />
+                      ) : (
+                        <Folder className="w-4 h-4 text-amber-500" />
+                      )}
+                      <span>{yNode.year === 'Other' ? (isVi ? 'Chưa đặt ngày' : 'Undated') : `${isVi ? 'Năm ' : ''}${yNode.year}`}</span>
+                    </span>
+                    <span className="px-1.5 py-0.5 rounded-full bg-slate-100 text-slate-600 text-[10px] font-bold">
+                      {yNode.count}
+                    </span>
+                  </button>
+
+                  {/* Months */}
+                  {yOpen && (
+                    <div className="ml-3 pl-2.5 border-l border-slate-200 mt-0.5 space-y-1">
+                      {yNode.months.map((mNode) => {
+                        const mOpen = isNodeOpen(mNode.key);
+                        return (
+                          <div key={mNode.key}>
+                            <button
+                              type="button"
+                              onClick={() => toggleNode(mNode.key)}
+                              className="w-full flex items-center justify-between px-2 py-1.5 rounded-lg hover:bg-slate-100 text-xs font-semibold text-slate-700 transition cursor-pointer"
+                            >
+                              <span className="flex items-center gap-1.5">
+                                {mOpen ? (
+                                  <ChevronDown className="w-3.5 h-3.5 text-slate-400" />
+                                ) : (
+                                  <ChevronRight className="w-3.5 h-3.5 text-slate-400" />
+                                )}
+                                {mOpen ? (
+                                  <FolderOpen className="w-3.5 h-3.5 text-blue-600" />
+                                ) : (
+                                  <Folder className="w-3.5 h-3.5 text-blue-600" />
+                                )}
+                                <span>{formatMonthLabel(yNode.year, mNode.month, lang)}</span>
+                              </span>
+                              <span className="px-1.5 py-0.5 rounded-full bg-blue-50 text-blue-700 text-[10px] font-bold">
+                                {mNode.count}
+                              </span>
+                            </button>
+
+                            {/* Days */}
+                            {mOpen && (
+                              <div className="ml-3 pl-2.5 border-l border-slate-200 mt-0.5 space-y-1">
+                                {mNode.days.map((dNode) => {
+                                  const dOpen = isNodeOpen(dNode.key);
+                                  return (
+                                    <div key={dNode.key}>
+                                      <button
+                                        type="button"
+                                        onClick={() => toggleNode(dNode.key)}
+                                        className="w-full flex items-center justify-between px-2 py-1 rounded-md hover:bg-slate-100 text-[11.5px] font-semibold text-slate-600 transition cursor-pointer"
+                                      >
+                                        <span className="flex items-center gap-1.5">
+                                          {dOpen ? (
+                                            <ChevronDown className="w-3 h-3 text-slate-400" />
+                                          ) : (
+                                            <ChevronRight className="w-3 h-3 text-slate-400" />
+                                          )}
+                                          <Calendar className="w-3 h-3 text-slate-400" />
+                                          <span>{formatDayLabel(dNode.fullDate, lang)}</span>
+                                        </span>
+                                        <span className="text-[10px] font-bold text-slate-400">
+                                          {dNode.moms.length}
+                                        </span>
+                                      </button>
+
+                                      {dOpen && (
+                                        <div className="mt-1 ml-2 pl-2 border-l border-blue-200/70 space-y-1.5 pb-1">
+                                          {dNode.moms.map((mom) => renderMomCard(mom, true))}
+                                        </div>
+                                      )}
+                                    </div>
+                                  );
+                                })}
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
         ) : (
-          filteredMoms.map((mom) => {
-            const isSelected = mom.id === selectedMomId;
-            const stats = matterStatsByMom.get(mom.id) || { open: 0, pending: 0, overdue: 0, total: 0 };
+          /* TREE VIEW 2: Project -> Month */
+          <div className="p-2 space-y-1">
+            {projectTree.map((pNode) => {
+              const pOpen = isNodeOpen(pNode.key);
+              return (
+                <div key={pNode.key} className="select-none">
+                  <button
+                    type="button"
+                    onClick={() => toggleNode(pNode.key)}
+                    className="w-full flex items-center justify-between px-2 py-1.5 rounded-lg hover:bg-slate-100 text-xs font-bold text-slate-800 transition cursor-pointer"
+                  >
+                    <span className="flex items-center gap-1.5 min-w-0">
+                      {pOpen ? (
+                        <ChevronDown className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                      ) : (
+                        <ChevronRight className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                      )}
+                      {pOpen ? (
+                        <FolderOpen className="w-4 h-4 text-indigo-600 shrink-0" />
+                      ) : (
+                        <Folder className="w-4 h-4 text-indigo-600 shrink-0" />
+                      )}
+                      <span className="font-mono truncate">{pNode.project}</span>
+                    </span>
+                    <span className="px-1.5 py-0.5 rounded-full bg-indigo-50 text-indigo-700 text-[10px] font-bold shrink-0 ml-1">
+                      {pNode.count}
+                    </span>
+                  </button>
 
-            return (
-              <button
-                key={mom.id}
-                type="button"
-                onClick={() => onSelectMom(mom.id)}
-                className={`w-full text-left px-3.5 py-3 transition cursor-pointer border-l-3 ${
-                  isSelected
-                    ? 'bg-blue-50/70 border-l-blue-700'
-                    : 'bg-white border-l-transparent hover:bg-slate-50'
-                }`}
-              >
-                <div className="flex items-center justify-between gap-2 mb-1">
-                  <span className="text-[11px] font-bold text-blue-800 bg-blue-100/70 px-1.5 py-0.5 rounded truncate max-w-[140px]">
-                    {mom.project || 'NOTE'}
-                  </span>
-                  <ForUseBadge forUse={mom.forUse} />
+                  {pOpen && (
+                    <div className="ml-3 pl-2.5 border-l border-slate-200 mt-0.5 space-y-1">
+                      {pNode.months.map((mNode) => {
+                        const mOpen = isNodeOpen(mNode.key);
+                        return (
+                          <div key={mNode.key}>
+                            <button
+                              type="button"
+                              onClick={() => toggleNode(mNode.key)}
+                              className="w-full flex items-center justify-between px-2 py-1 rounded-md hover:bg-slate-100 text-[11.5px] font-semibold text-slate-600 transition cursor-pointer"
+                            >
+                              <span className="flex items-center gap-1.5">
+                                {mOpen ? (
+                                  <ChevronDown className="w-3 h-3 text-slate-400" />
+                                ) : (
+                                  <ChevronRight className="w-3 h-3 text-slate-400" />
+                                )}
+                                <Calendar className="w-3 h-3 text-slate-400" />
+                                <span>
+                                  {mNode.month === '00'
+                                    ? isVi
+                                      ? 'Chưa đặt ngày'
+                                      : 'Undated'
+                                    : `${formatMonthLabel(mNode.year, mNode.month, lang)}/${mNode.year}`}
+                                </span>
+                              </span>
+                              <span className="text-[10px] font-bold text-slate-400">
+                                {mNode.moms.length}
+                              </span>
+                            </button>
+
+                            {mOpen && (
+                              <div className="mt-1 ml-2 pl-2 border-l border-indigo-200/70 space-y-1.5 pb-1">
+                                {mNode.moms.map((mom) => renderMomCard(mom, true))}
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
                 </div>
-
-                <div className="text-[13px] font-semibold text-slate-900 line-clamp-2 leading-snug">
-                  {mom.title || '(Untitled MOM)'}
-                </div>
-
-                <div className="mt-2 flex items-center justify-between text-[11px] text-slate-500">
-                  <span className="flex items-center gap-1 truncate">
-                    <Calendar className="w-3 h-3 shrink-0" />
-                    {formatDisplayDate(mom.meetingDate, lang)}
-                  </span>
-                  <span className="flex items-center gap-1 truncate max-w-[130px]">
-                    <User className="w-3 h-3 shrink-0" />
-                    <span className="truncate">{mom.pm || '—'}</span>
-                  </span>
-                </div>
-
-                {(stats.open > 0 || stats.pending > 0 || stats.overdue > 0) && (
-                  <div className="mt-2 flex flex-wrap items-center gap-1.5">
-                    {stats.open > 0 && (
-                      <span className="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-amber-50 text-amber-700 border border-amber-200">
-                        {stats.open} {t.momList.openCount}
-                      </span>
-                    )}
-                    {stats.pending > 0 && (
-                      <span className="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-rose-50 text-rose-700 border border-rose-200">
-                        {stats.pending} {t.momList.pendingCount}
-                      </span>
-                    )}
-                    {stats.overdue > 0 && (
-                      <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded text-[10px] font-semibold bg-rose-600 text-white">
-                        <AlertCircle className="w-2.5 h-2.5" />
-                        {stats.overdue} {t.common.overdue}
-                      </span>
-                    )}
-                  </div>
-                )}
-              </button>
-            );
-          })
+              );
+            })}
+          </div>
         )}
       </div>
 
@@ -297,18 +784,18 @@ export const MomListPanel: React.FC<MomListPanelProps> = ({
                   <div>
                     <div className="flex items-center justify-between gap-2 mb-1.5">
                       <span className="font-bold text-sm text-slate-900 group-hover:text-blue-800">
-                        {lang === 'vi' ? tpl.nameVi : tpl.nameEn}
+                        {isVi ? tpl.nameVi : tpl.nameEn}
                       </span>
                       <ForUseBadge forUse={tpl.forUse} />
                     </div>
                     <p className="text-xs text-slate-500 leading-relaxed">
-                      {lang === 'vi' ? tpl.descVi : tpl.descEn}
+                      {isVi ? tpl.descVi : tpl.descEn}
                     </p>
                   </div>
                   <div className="mt-3 pt-2 border-t border-slate-100 text-[11px] font-medium text-blue-700">
                     {tpl.sampleMatters.length > 0
                       ? `+ ${tpl.sampleMatters.length} ${t.common.items}`
-                      : lang === 'vi'
+                      : isVi
                         ? 'Khởi tạo trống'
                         : 'Clean slate'}
                   </div>
