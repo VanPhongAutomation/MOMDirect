@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
-import { CheckCircle2, FileText } from 'lucide-react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { BellRing, Check, CheckCircle2, Clock, FileText, X } from 'lucide-react';
 import { ActionTrackerView } from './components/ActionTrackerView';
 import { AudioTranscriptPanel } from './components/AudioTranscriptPanel';
 import { BackupRestoreModal, type BackupRestoreTab } from './components/BackupRestoreModal';
@@ -7,6 +7,7 @@ import { BulkDeleteMomsModal } from './components/BulkDeleteMomsModal';
 import { ContactsView } from './components/ContactsView';
 import { MomEditor } from './components/MomEditor';
 import { MomListPanel } from './components/MomListPanel';
+import { NotificationCenterModal } from './components/NotificationCenterModal';
 import { PdfPreviewModal } from './components/PdfPreviewModal';
 import { PersonalNotesView } from './components/PersonalNotesView';
 import { SettingsView } from './components/SettingsView';
@@ -54,6 +55,31 @@ import type {
   StoredMatterPhoto,
 } from './types/mom';
 import { downloadTextFile, isMatterOverdue } from './utils/exportHelpers';
+import {
+  buildActionTrackingSummary,
+  getLocalTodayStr,
+  getNotificationPermission,
+  getTodayScheduledChecklistItems,
+  hasFiredChecklistReminder,
+  loadNotificationPrefs,
+  markFiredChecklistReminder,
+  type NotificationPermissionState,
+  type PcNotificationPrefs,
+  playGentleChime,
+  requestNotificationPermission,
+  saveNotificationPrefs,
+  sendDesktopNotification,
+} from './utils/pcNotifications';
+
+interface InAppAlertItem {
+  id: string;
+  kind: 'action_launch' | 'checklist_due' | 'test';
+  title: string;
+  body: string;
+  timeTag?: string;
+  noteId?: string;
+  checkId?: string;
+}
 
 export default function App() {
   const [lang, setLang] = useState<AppLanguage>(() => {
@@ -89,6 +115,15 @@ export default function App() {
     tab: 'backup',
   });
   const [isBulkDeleteOpen, setIsBulkDeleteOpen] = useState(false);
+  const [isNotifModalOpen, setIsNotifModalOpen] = useState(false);
+  const [notifPrefs, setNotifPrefs] = useState<PcNotificationPrefs>(() => loadNotificationPrefs());
+  const [notifPermission, setNotifPermission] = useState<NotificationPermissionState>(() =>
+    getNotificationPermission(),
+  );
+  const [launchSummarySent, setLaunchSummarySent] = useState(false);
+  const hasSentLaunchActionRef = useRef(false);
+  const [activeAlerts, setActiveAlerts] = useState<InAppAlertItem[]>([]);
+  const [notifClockTick, setNotifClockTick] = useState(0);
   const [translationUndoSnapshot, setTranslationUndoSnapshot] = useState<{
     mom: MOM;
     attendees: Attendee[];
@@ -236,6 +271,180 @@ export default function App() {
     () => matters.filter((m) => isMatterOverdue(m)).length,
     [matters],
   );
+
+  const upcomingChecklistNotifCount = useMemo(() => {
+    void notifClockTick;
+    return getTodayScheduledChecklistItems(personalNotes, notifPrefs.leadMinutes).filter(
+      (e) => e.status === 'upcoming' || e.status === 'due_now',
+    ).length;
+  }, [personalNotes, notifPrefs.leadMinutes, notifClockTick]);
+
+  const dismissAlert = useCallback((id: string) => {
+    setActiveAlerts((prev) => prev.filter((a) => a.id !== id));
+  }, []);
+
+  const pushInAppAlert = useCallback(
+    (alert: InAppAlertItem, autoDismissMs = 15000) => {
+      setActiveAlerts((prev) => [alert, ...prev.filter((a) => a.id !== alert.id)].slice(0, 4));
+      if (autoDismissMs > 0) {
+        window.setTimeout(() => {
+          setActiveAlerts((prev) => prev.filter((a) => a.id !== alert.id));
+        }, autoDismissMs);
+      }
+    },
+    [],
+  );
+
+  const handleUpdateNotifPrefs = useCallback((patch: Partial<PcNotificationPrefs>) => {
+    setNotifPrefs((prev) => {
+      const next = { ...prev, ...patch };
+      saveNotificationPrefs(next);
+      return next;
+    });
+  }, []);
+
+  const handleRequestNotifPermission = useCallback(async () => {
+    const res = await requestNotificationPermission();
+    setNotifPermission(res);
+    if (res === 'granted') {
+      showToast(
+        lang === 'vi'
+          ? 'Đã bật Thông báo Desktop trên PC!'
+          : 'PC Desktop Notifications enabled!',
+      );
+      sendDesktopNotification({
+        title: lang === 'vi' ? '🔔 MOM Direct — Thông báo PC đã sẵn sàng' : '🔔 MOM Direct — PC Alerts Ready',
+        body:
+          lang === 'vi'
+            ? 'Action Tracking sẽ báo 1 lần khi mở app, và Checklist sẽ nhắc đúng giờ bạn đã chọn.'
+            : 'Action Tracking notifies once on launch, and Checklist tasks alert on their scheduled time.',
+        tag: 'mom-direct-permission-granted',
+      });
+    } else if (res === 'denied') {
+      showToast(
+        lang === 'vi'
+          ? 'Trình duyệt đã chặn thông báo. Bấm biểu tượng 🔒 trên thanh địa chỉ để cho phép.'
+          : 'Notifications blocked. Click the 🔒 icon in your address bar to allow.',
+      );
+    }
+  }, [lang, showToast]);
+
+  const handleSendTestNotification = useCallback(() => {
+    const title =
+      lang === 'vi' ? '🔔 Thử nghiệm Thông báo PC — MOM Direct' : '🔔 Test PC Notification — MOM Direct';
+    const body =
+      lang === 'vi'
+        ? 'Thông báo Desktop đang hoạt động hoàn hảo! Checklist sẽ tự động nhắc đúng khung giờ đã đăng ký.'
+        : 'Desktop Notifications are working! Scheduled checklist reminders will trigger automatically.';
+    sendDesktopNotification({ title, body, tag: `mom-direct-test-${Date.now()}` });
+    if (notifPrefs.soundEnabled) playGentleChime();
+    pushInAppAlert({ id: `test-${Date.now()}`, kind: 'test', title, body }, 8000);
+  }, [lang, notifPrefs.soundEnabled, pushInAppAlert]);
+
+  // RULE 1: Action Tracking Notification — FIRES STRICTLY ONCE ON INITIAL APP LAUNCH
+  useEffect(() => {
+    if (!ready || hasSentLaunchActionRef.current) return;
+    hasSentLaunchActionRef.current = true;
+
+    if (!notifPrefs.enabled || !notifPrefs.actionTrackingOnLaunch) return;
+
+    const summary = buildActionTrackingSummary(matters, lang);
+    if (summary.openPendingCount === 0) return;
+
+    setLaunchSummarySent(true);
+    sendDesktopNotification({
+      title: summary.title,
+      body: summary.body,
+      tag: 'mom-direct-action-launch',
+      onClick: () => setActiveTab('tracker'),
+    });
+    if (notifPrefs.soundEnabled) playGentleChime();
+    pushInAppAlert(
+      {
+        id: 'action-launch-summary',
+        kind: 'action_launch',
+        title: summary.title,
+        body: summary.body,
+      },
+      14000,
+    );
+  }, [ready, matters, lang, notifPrefs.enabled, notifPrefs.actionTrackingOnLaunch, notifPrefs.soundEnabled, pushInAppAlert]);
+
+  // RULE 2: Scheduled Checklist Task Notifications — fires at each unchecked item's registered time
+  useEffect(() => {
+    if (!ready || !notifPrefs.enabled || !notifPrefs.checklistScheduled) return;
+
+    const checkDueChecklistTasks = () => {
+      const now = new Date();
+      const todayStr = getLocalTodayStr(now);
+      const scheduled = getTodayScheduledChecklistItems(personalNotes, notifPrefs.leadMinutes, now);
+
+      for (const entry of scheduled) {
+        if (entry.status !== 'due_now') continue;
+        if (hasFiredChecklistReminder(entry.reminderKey)) continue;
+
+        markFiredChecklistReminder(entry.reminderKey, todayStr);
+
+        const isVi = lang === 'vi';
+        const title =
+          notifPrefs.leadMinutes > 0
+            ? isVi
+              ? `⏰ Còn ${notifPrefs.leadMinutes} phút (${entry.time}) — Nhắc việc Checklist`
+              : `⏰ In ${notifPrefs.leadMinutes}m (${entry.time}) — Checklist Reminder`
+            : isVi
+              ? `⏰ ${entry.time} — Đến giờ làm việc trong Checklist`
+              : `⏰ ${entry.time} — Checklist Task Due Now`;
+
+        const body = `${entry.note.sticker || '📝'} ${entry.note.title}: ${entry.item.text}`;
+
+        sendDesktopNotification({
+          title,
+          body,
+          tag: entry.reminderKey,
+          onClick: () => setActiveTab('personal'),
+        });
+        if (notifPrefs.soundEnabled) playGentleChime();
+
+        pushInAppAlert(
+          {
+            id: entry.reminderKey,
+            kind: 'checklist_due',
+            title,
+            body,
+            timeTag: entry.time,
+            noteId: entry.note.id,
+            checkId: entry.item.id,
+          },
+          30000,
+        );
+      }
+
+      setNotifClockTick((n) => n + 1);
+    };
+
+    checkDueChecklistTasks();
+    const intervalId = window.setInterval(checkDueChecklistTasks, 10_000);
+    const onVisChange = () => {
+      if (document.visibilityState === 'visible') {
+        setNotifPermission(getNotificationPermission());
+        checkDueChecklistTasks();
+      }
+    };
+    document.addEventListener('visibilitychange', onVisChange);
+    return () => {
+      window.clearInterval(intervalId);
+      document.removeEventListener('visibilitychange', onVisChange);
+    };
+  }, [
+    ready,
+    personalNotes,
+    notifPrefs.enabled,
+    notifPrefs.checklistScheduled,
+    notifPrefs.leadMinutes,
+    notifPrefs.soundEnabled,
+    lang,
+    pushInAppAlert,
+  ]);
 
   // --- CRUD HANDLERS ---
 
@@ -1028,6 +1237,27 @@ export default function App() {
     showToast(lang === 'vi' ? 'Đã xóa ghi chú cá nhân' : 'Personal note deleted');
   };
 
+  const handleToggleChecklistFromNotification = async (note: PersonalNote, checkId: string) => {
+    const nextList = (note.checklist || []).map((c) =>
+      c.id === checkId ? { ...c, done: !c.done } : c,
+    );
+    await handleSavePersonalNote(
+      {
+        kind: note.kind,
+        title: note.title,
+        category: note.category,
+        sticker: note.sticker,
+        color: note.color,
+        startDate: note.startDate,
+        endDate: note.endDate,
+        content: note.content,
+        checklist: nextList,
+        pinned: note.pinned,
+      },
+      note.id,
+    );
+  };
+
   const handleLoadSampleData = async () => {
     await loadSampleDataset();
     await reloadAllFromDb(null);
@@ -1206,6 +1436,13 @@ export default function App() {
         overdueCount={overdueCount}
         momCount={moms.length}
         personalNotesCount={personalNotes.length}
+        notifEnabled={notifPrefs.enabled}
+        notifPermission={notifPermission}
+        upcomingChecklistNotifCount={upcomingChecklistNotifCount}
+        onOpenNotificationCenter={() => {
+          setNotifPermission(getNotificationPermission());
+          setIsNotifModalOpen(true);
+        }}
         onOpenBackupModal={() => setBackupModal({ open: true, tab: 'backup' })}
         onOpenRestoreModal={() => setBackupModal({ open: true, tab: 'restore' })}
       />
@@ -1331,6 +1568,12 @@ export default function App() {
               (sum, arr) => sum + arr.length,
               0,
             )}
+            notifEnabled={notifPrefs.enabled}
+            notifPermission={notifPermission}
+            onOpenNotificationCenter={() => {
+              setNotifPermission(getNotificationPermission());
+              setIsNotifModalOpen(true);
+            }}
             onUpdateSettings={handleUpdateSettings}
             onOpenBackupModal={() => setBackupModal({ open: true, tab: 'backup' })}
             onOpenRestoreModal={() => setBackupModal({ open: true, tab: 'restore' })}
@@ -1423,6 +1666,133 @@ export default function App() {
         onClose={() => setIsBulkDeleteOpen(false)}
         lang={lang}
       />
+
+      <NotificationCenterModal
+        isOpen={isNotifModalOpen}
+        prefs={notifPrefs}
+        permission={notifPermission}
+        launchSummaryAlreadySent={launchSummarySent}
+        matters={matters}
+        personalNotes={personalNotes}
+        onUpdatePrefs={handleUpdateNotifPrefs}
+        onRequestPermission={handleRequestNotifPermission}
+        onSendTestNotification={handleSendTestNotification}
+        onJumpToTracker={() => setActiveTab('tracker')}
+        onJumpToPersonal={() => setActiveTab('personal')}
+        onToggleChecklistDone={handleToggleChecklistFromNotification}
+        onClose={() => setIsNotifModalOpen(false)}
+        lang={lang}
+      />
+
+      {/* Floating PC In-App Notification Alerts Stack (Top-Right) */}
+      {activeAlerts.length > 0 && (
+        <div className="fixed top-4 right-4 z-[60] flex flex-col gap-2.5 w-[360px] max-w-[calc(100vw-2rem)] pointer-events-none">
+          {activeAlerts.map((alert) => {
+            const isChecklist = alert.kind === 'checklist_due';
+            const isAction = alert.kind === 'action_launch';
+            const targetNote =
+              isChecklist && alert.noteId
+                ? personalNotes.find((n) => n.id === alert.noteId)
+                : undefined;
+
+            return (
+              <div
+                key={alert.id}
+                role="status"
+                className={`pointer-events-auto rounded-2xl shadow-2xl border bg-white overflow-hidden animate-fade-in ${
+                  isChecklist
+                    ? 'border-blue-300 ring-2 ring-blue-500/15'
+                    : isAction
+                      ? 'border-amber-300 ring-2 ring-amber-500/15'
+                      : 'border-emerald-300'
+                }`}
+              >
+                <div
+                  className={`px-3.5 py-2 flex items-center justify-between gap-2 text-xs font-bold ${
+                    isChecklist
+                      ? 'bg-gradient-to-r from-blue-700 to-indigo-700 text-white'
+                      : isAction
+                        ? 'bg-gradient-to-r from-slate-900 to-slate-800 text-white'
+                        : 'bg-emerald-600 text-white'
+                  }`}
+                >
+                  <span className="flex items-center gap-1.5 truncate">
+                    {isChecklist ? (
+                      <Clock className="w-3.5 h-3.5 shrink-0 text-sky-200" />
+                    ) : (
+                      <BellRing className="w-3.5 h-3.5 shrink-0 text-amber-300" />
+                    )}
+                    <span className="truncate">{alert.title}</span>
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => dismissAlert(alert.id)}
+                    aria-label={lang === 'vi' ? 'Đóng thông báo' : 'Dismiss alert'}
+                    className="p-0.5 rounded hover:bg-white/15 text-white/80 hover:text-white cursor-pointer shrink-0"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+
+                <div className="p-3.5 space-y-2.5">
+                  <p className="text-xs text-slate-700 leading-relaxed">{alert.body}</p>
+                  <div className="flex flex-wrap items-center justify-between gap-1.5">
+                    <div className="flex items-center gap-1.5">
+                      {isAction && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setActiveTab('tracker');
+                            dismissAlert(alert.id);
+                          }}
+                          className="px-2.5 py-1 rounded-lg bg-blue-700 hover:bg-blue-800 text-white text-[11px] font-bold cursor-pointer"
+                        >
+                          {lang === 'vi' ? 'Mở Action Tracker' : 'Open Tracker'}
+                        </button>
+                      )}
+                      {isChecklist && targetNote && alert.checkId && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            void handleToggleChecklistFromNotification(targetNote, alert.checkId!);
+                            dismissAlert(alert.id);
+                          }}
+                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-bold cursor-pointer"
+                        >
+                          <Check className="w-3 h-3" />
+                          {lang === 'vi' ? 'Đánh dấu xong' : 'Mark Done'}
+                        </button>
+                      )}
+                      {isChecklist && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setActiveTab('personal');
+                            dismissAlert(alert.id);
+                          }}
+                          className="px-2.5 py-1 rounded-lg border border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-700 text-[11px] font-semibold cursor-pointer"
+                        >
+                          {lang === 'vi' ? 'Xem Ghi chú' : 'View Note'}
+                        </button>
+                      )}
+                    </div>
+
+                    {notifPermission === 'default' && (
+                      <button
+                        type="button"
+                        onClick={() => void handleRequestNotifPermission()}
+                        className="text-[11px] font-bold text-blue-700 hover:underline cursor-pointer"
+                      >
+                        {lang === 'vi' ? 'Bật thông báo Windows/PC' : 'Allow OS Alerts'}
+                      </button>
+                    )}
+                  </div>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      )}
 
       {/* Toast Notification */}
       {toast && (

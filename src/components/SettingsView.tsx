@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
+  BellRing,
   Check,
   Cpu,
   Database,
@@ -18,6 +19,7 @@ import {
 } from 'lucide-react';
 import { getStorageStats } from '../db/database';
 import { getTranslations } from '../i18n/translations';
+import type { NotificationPermissionState } from '../utils/pcNotifications';
 import {
   ACCENT_PALETTES,
   type AccentTheme,
@@ -39,6 +41,9 @@ interface SettingsViewProps {
   matterCount: number;
   personalNoteCount: number;
   activeLoadedPhotoCount: number;
+  notifEnabled: boolean;
+  notifPermission: NotificationPermissionState;
+  onOpenNotificationCenter: () => void;
   onUpdateSettings: (patch: Partial<BrandSettings>) => void;
   onOpenBackupModal: () => void;
   onOpenRestoreModal: () => void;
@@ -55,6 +60,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   matterCount,
   personalNoteCount,
   activeLoadedPhotoCount,
+  notifEnabled,
+  notifPermission,
+  onOpenNotificationCenter,
   onUpdateSettings,
   onOpenBackupModal,
   onOpenRestoreModal,
@@ -389,6 +397,60 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 );
               })}
             </div>
+          </div>
+        </section>
+
+        {/* PC Desktop Notifications Shortcut */}
+        <section className="bg-white rounded-2xl border border-slate-200 shadow-2xs overflow-hidden">
+          <div className="px-5 py-3.5 border-b border-slate-100 bg-slate-50/70 flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2 font-bold text-sm text-slate-900">
+              <BellRing className="w-4 h-4 text-blue-700" />
+              {lang === 'vi'
+                ? 'Thông báo trên PC (Action Tracking & Checklist)'
+                : 'PC Desktop Notifications (Action Tracking & Checklist)'}
+            </div>
+            <span
+              className={`px-2.5 py-0.5 rounded-full text-[11px] font-bold ${
+                !notifEnabled
+                  ? 'bg-slate-100 text-slate-500'
+                  : notifPermission === 'granted'
+                    ? 'bg-emerald-100 text-emerald-700'
+                    : notifPermission === 'denied'
+                      ? 'bg-rose-100 text-rose-700'
+                      : 'bg-amber-100 text-amber-800'
+              }`}
+            >
+              {!notifEnabled
+                ? lang === 'vi'
+                  ? 'Đang tắt'
+                  : 'Paused'
+                : notifPermission === 'granted'
+                  ? lang === 'vi'
+                    ? 'Đã bật Desktop PC'
+                    : 'Desktop Active'
+                  : notifPermission === 'denied'
+                    ? lang === 'vi'
+                      ? 'Trình duyệt đang chặn'
+                      : 'Blocked in browser'
+                    : lang === 'vi'
+                      ? 'Chưa cấp quyền PC'
+                      : 'Permission needed'}
+            </span>
+          </div>
+          <div className="p-5 flex flex-wrap items-center justify-between gap-3">
+            <p className="text-xs text-slate-600 leading-relaxed max-w-2xl">
+              {lang === 'vi'
+                ? 'Tự động báo Action Tracking 1 lần duy nhất khi mới bật ứng dụng và phát thông báo nhắc từng việc trong Checklist đúng khung giờ bạn đã chọn.'
+                : 'Notifies your Action Tracking summary once on app startup and alerts you on time for every scheduled Personal Note checklist item.'}
+            </p>
+            <button
+              type="button"
+              onClick={onOpenNotificationCenter}
+              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-blue-700 hover:bg-blue-800 text-white text-xs font-bold shadow-xs cursor-pointer shrink-0"
+            >
+              <BellRing className="w-3.5 h-3.5" />
+              {lang === 'vi' ? 'Cấu hình Thông báo PC' : 'Configure PC Notifications'}
+            </button>
           </div>
         </section>
 

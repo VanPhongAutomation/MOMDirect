@@ -1,5 +1,8 @@
 import React from 'react';
 import {
+  Bell,
+  BellOff,
+  BellRing,
   CalendarDays,
   CheckSquare,
   Download,
@@ -11,6 +14,7 @@ import {
 } from 'lucide-react';
 import { getTranslations } from '../i18n/translations';
 import type { AppLanguage } from '../types/mom';
+import type { NotificationPermissionState } from '../utils/pcNotifications';
 
 export type NavTab = 'workspace' | 'tracker' | 'personal' | 'contacts' | 'settings';
 
@@ -25,6 +29,10 @@ interface SidebarProps {
   overdueCount: number;
   momCount: number;
   personalNotesCount: number;
+  notifEnabled: boolean;
+  notifPermission: NotificationPermissionState;
+  upcomingChecklistNotifCount: number;
+  onOpenNotificationCenter: () => void;
   onOpenBackupModal: () => void;
   onOpenRestoreModal: () => void;
 }
@@ -40,6 +48,10 @@ export const Sidebar: React.FC<SidebarProps> = ({
   overdueCount,
   momCount,
   personalNotesCount,
+  notifEnabled,
+  notifPermission,
+  upcomingChecklistNotifCount,
+  onOpenNotificationCenter,
   onOpenBackupModal,
   onOpenRestoreModal,
 }) => {
@@ -141,8 +153,44 @@ export const Sidebar: React.FC<SidebarProps> = ({
         })}
       </nav>
 
-      {/* Footer: Quick JSON Backup/Import, Language switcher & local indicator */}
+      {/* Footer: PC Notifications, Quick JSON Backup/Import, Language switcher & local indicator */}
       <div className="p-3 border-t border-slate-800 space-y-2">
+        <button
+          type="button"
+          onClick={onOpenNotificationCenter}
+          title={lang === 'vi' ? 'Cài đặt Thông báo trên PC (Action Tracking & Checklist)' : 'PC Desktop Notifications'}
+          className="w-full flex items-center justify-between px-3 py-2 rounded-lg bg-slate-800/90 hover:bg-slate-800 border border-slate-700/70 text-xs font-semibold text-slate-100 transition cursor-pointer"
+        >
+          <span className="flex items-center gap-2 min-w-0">
+            {!notifEnabled ? (
+              <BellOff className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+            ) : notifPermission === 'granted' ? (
+              <BellRing className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+            ) : (
+              <Bell className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+            )}
+            <span className="truncate">{lang === 'vi' ? 'Thông báo PC' : 'PC Alerts'}</span>
+          </span>
+          <span className="flex items-center gap-1.5 shrink-0">
+            {upcomingChecklistNotifCount > 0 && notifEnabled && (
+              <span className="px-1.5 py-0.5 rounded-full bg-blue-600 text-white text-[10px] font-bold">
+                {upcomingChecklistNotifCount}
+              </span>
+            )}
+            <span
+              className={`w-2 h-2 rounded-full ${
+                !notifEnabled
+                  ? 'bg-slate-500'
+                  : notifPermission === 'granted'
+                    ? 'bg-emerald-400'
+                    : notifPermission === 'denied'
+                      ? 'bg-rose-400'
+                      : 'bg-amber-400 animate-pulse'
+              }`}
+            />
+          </span>
+        </button>
+
         <div className="grid grid-cols-2 gap-1.5">
           <button
             type="button"
