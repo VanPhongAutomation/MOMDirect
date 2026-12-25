@@ -16,6 +16,12 @@ export type PersonalItemKind = 'note' | 'event';
 
 export type PersonalColor = 'blue' | 'rose' | 'amber' | 'emerald' | 'purple' | 'teal';
 
+export interface PersonalChecklistItem {
+  id: string;
+  text: string;
+  done: boolean;
+}
+
 export interface PersonalNote {
   id: string;
   kind: PersonalItemKind;
@@ -25,7 +31,8 @@ export interface PersonalNote {
   color: PersonalColor;
   startDate: string; // YYYY-MM-DD
   endDate: string; // YYYY-MM-DD (>= startDate for multi-day events)
-  content: string; // rich HTML or concise note
+  content: string; // rich HTML or note (~500+ chars)
+  checklist?: PersonalChecklistItem[];
   pinned?: boolean;
   createdAt: string;
   updatedAt: string;
