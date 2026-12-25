@@ -64,7 +64,7 @@ export const TimePickerPopover: React.FC<TimePickerPopoverProps> = ({
   useLayoutEffect(() => {
     if (!open || !triggerRef.current) return;
     const rect = triggerRef.current.getBoundingClientRect();
-    const popW = 328;
+    const popW = 360;
     const popH = 388;
     const pad = 12;
 
@@ -182,7 +182,7 @@ export const TimePickerPopover: React.FC<TimePickerPopoverProps> = ({
               role="dialog"
               aria-label={isVi ? 'Bộ chọn thời gian' : 'Time Picker'}
               style={{ top: pos.top, left: pos.left }}
-              className="fixed z-[81] w-[328px] bg-white rounded-2xl shadow-2xl border border-slate-200 overflow-hidden flex flex-col"
+              className="fixed z-[81] w-[360px] bg-white rounded-2xl shadow-2xl border border-slate-200 overflow-hidden flex flex-col"
             >
               {/* Header with Large Digital Preview */}
               <div className="px-4 py-3 bg-gradient-to-r from-blue-700 to-indigo-700 text-white flex items-center justify-between gap-2">
