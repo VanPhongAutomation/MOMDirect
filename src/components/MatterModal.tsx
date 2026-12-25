@@ -1,10 +1,12 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  AlertTriangle,
   Camera,
   ClipboardPaste,
   ImagePlus,
   Maximize2,
   Minimize2,
+  Save,
   Trash2,
   X,
 } from 'lucide-react';
@@ -47,6 +49,8 @@ export const MatterModal: React.FC<MatterModalProps> = ({
 }) => {
   const t = getTranslations(lang);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const backdropMouseDownRef = useRef(false);
+  const initialSnapshotRef = useRef('');
 
   const distinctCompanies = useMemo(() => {
     const set = new Set<string>();
@@ -69,34 +73,62 @@ export const MatterModal: React.FC<MatterModalProps> = ({
   const [isDragging, setIsDragging] = useState(false);
   const [processingImg, setProcessingImg] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
+  const [showSaveConfirm, setShowSaveConfirm] = useState(false);
 
   useEffect(() => {
     if (!isOpen) return;
+    setShowSaveConfirm(false);
     if (initialMatter) {
+      const initStart = initialMatter.startDate || defaultStartDate;
+      const initEnd = initialMatter.endDate || defaultStartDate;
+      const initPhotos = initialMatter.photos || [];
       setScope(initialMatter.scope);
       setSeverity(initialMatter.severity);
       setPic(initialMatter.pic);
       setStatus(initialMatter.status);
-      setStartDate(initialMatter.startDate || defaultStartDate);
-      setEndDate(initialMatter.endDate || defaultStartDate);
+      setStartDate(initStart);
+      setEndDate(initEnd);
       setContent(initialMatter.content);
       setEditorInitialContent(initialMatter.content);
-      setPhotos(initialMatter.photos || []);
+      setPhotos(initPhotos);
+      initialSnapshotRef.current = JSON.stringify({
+        scope: initialMatter.scope,
+        severity: initialMatter.severity,
+        pic: initialMatter.pic,
+        status: initialMatter.status,
+        startDate: initStart,
+        endDate: initEnd,
+        content: initialMatter.content,
+        photosCount: initPhotos.length,
+        captions: initPhotos.map((p) => p.caption || ''),
+      });
     } else {
       const firstComp = distinctCompanies[0] || 'General';
       const firstPic = attendees.find((a) => a.company.trim() === firstComp)?.name || 'Not defined';
+      const start = defaultStartDate || new Date().toISOString().slice(0, 10);
+      const d = new Date(start);
+      d.setDate(d.getDate() + 7);
+      const end = d.toISOString().slice(0, 10);
       setScope(firstComp);
       setSeverity('MEDIUM');
       setPic(firstPic);
       setStatus('OPEN');
-      const start = defaultStartDate || new Date().toISOString().slice(0, 10);
-      const d = new Date(start);
-      d.setDate(d.getDate() + 7);
       setStartDate(start);
-      setEndDate(d.toISOString().slice(0, 10));
+      setEndDate(end);
       setContent('');
       setEditorInitialContent('');
       setPhotos([]);
+      initialSnapshotRef.current = JSON.stringify({
+        scope: firstComp,
+        severity: 'MEDIUM',
+        pic: firstPic,
+        status: 'OPEN',
+        startDate: start,
+        endDate: end,
+        content: '',
+        photosCount: 0,
+        captions: [],
+      });
     }
     setEditorSessionKey((k) => k + 1);
   }, [isOpen, initialMatter, defaultStartDate, distinctCompanies, attendees]);
@@ -183,15 +215,50 @@ export const MatterModal: React.FC<MatterModalProps> = ({
   const plainContent = richTextToPlain(content);
   const lineCount = plainContent ? plainContent.split('\n').length : 0;
 
+  const currentSnapshot = JSON.stringify({
+    scope,
+    severity,
+    pic,
+    status,
+    startDate,
+    endDate,
+    content,
+    photosCount: photos.length,
+    captions: photos.map((p) => p.caption || ''),
+  });
+  const isDirty = currentSnapshot !== initialSnapshotRef.current;
+
+  const handleRequestCloseFromButton = () => {
+    if (isDirty) {
+      setShowSaveConfirm(true);
+    } else {
+      onClose();
+    }
+  };
+
+  const handleBackdropMouseDown = (e: React.MouseEvent<HTMLDivElement>) => {
+    backdropMouseDownRef.current = e.target === e.currentTarget;
+  };
+
+  const handleBackdropMouseUp = (e: React.MouseEvent<HTMLDivElement>) => {
+    if (backdropMouseDownRef.current && e.target === e.currentTarget) {
+      // Intentional click outside the Edit Matter window -> ask whether to save or not!
+      setShowSaveConfirm(true);
+    }
+    backdropMouseDownRef.current = false;
+  };
+
   return (
     <div
+      onMouseDown={handleBackdropMouseDown}
+      onMouseUp={handleBackdropMouseUp}
       className={`fixed inset-0 z-50 bg-slate-900/55 backdrop-blur-[2px] flex items-center justify-center ${
         isFullscreen ? 'p-2' : 'p-4 sm:p-6'
       }`}
     >
       <form
         onSubmit={handleSubmit}
-        className={`bg-white rounded-2xl shadow-2xl border border-slate-200 flex flex-col overflow-hidden transition-all ${
+        className={`relative bg-white rounded-2xl shadow-2xl border border-slate-200 flex flex-col overflow-hidden transition-all ${
           isFullscreen
             ? 'w-[98vw] h-[96vh]'
             : 'w-[95vw] max-w-6xl h-[88vh] max-h-[900px]'
@@ -234,7 +301,7 @@ export const MatterModal: React.FC<MatterModalProps> = ({
             </button>
             <button
               type="button"
-              onClick={onClose}
+              onClick={handleRequestCloseFromButton}
               title={t.common.close}
               className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-rose-50 hover:border-rose-200 hover:text-rose-700 text-slate-600 text-xs font-semibold transition cursor-pointer"
             >
@@ -555,7 +622,7 @@ export const MatterModal: React.FC<MatterModalProps> = ({
         <div className="px-6 py-3.5 border-t border-slate-200 bg-slate-50 flex items-center justify-end gap-2 shrink-0">
           <button
             type="button"
-            onClick={onClose}
+            onClick={handleRequestCloseFromButton}
             className="px-4 py-2 rounded-lg text-sm font-medium text-slate-600 hover:bg-slate-200/70 transition cursor-pointer"
           >
             {t.common.cancel}
@@ -568,6 +635,71 @@ export const MatterModal: React.FC<MatterModalProps> = ({
             {t.common.save}
           </button>
         </div>
+
+        {/* Save-before-close Confirmation Dialog */}
+        {showSaveConfirm && (
+          <div
+            onMouseDown={(e) => e.stopPropagation()}
+            onMouseUp={(e) => e.stopPropagation()}
+            className="absolute inset-0 z-40 bg-slate-900/45 backdrop-blur-[1px] flex items-center justify-center p-4"
+          >
+            <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 max-w-md w-full overflow-hidden">
+              <div className="px-5 py-4 border-b border-slate-100 bg-amber-50/70 flex items-center gap-3">
+                <div className="p-2 rounded-xl bg-amber-100 text-amber-700 shrink-0">
+                  <AlertTriangle className="w-5 h-5" />
+                </div>
+                <div>
+                  <h4 className="font-bold text-slate-900 text-sm">
+                    {lang === 'vi'
+                      ? 'Bạn có muốn lưu trước khi đóng cửa sổ?'
+                      : 'Save changes before closing?'}
+                  </h4>
+                  <p className="text-xs text-slate-600 mt-0.5">
+                    {plainContent.trim()
+                      ? lang === 'vi'
+                        ? 'Chọn "Lưu & Đóng" để lưu lại nội dung, hoặc "Không lưu" để đóng và bỏ qua thay đổi.'
+                        : 'Choose "Save & Close" to keep your changes, or "Discard" to close without saving.'
+                      : lang === 'vi'
+                        ? 'Nội dung thảo luận đang trống nên chưa thể lưu. Bạn có muốn đóng cửa sổ không?'
+                        : 'Content is currently empty and cannot be saved. Close without saving?'}
+                  </p>
+                </div>
+              </div>
+
+              <div className="px-5 py-3.5 bg-slate-50 flex flex-wrap items-center justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setShowSaveConfirm(false)}
+                  className="px-3.5 py-2 rounded-lg text-xs font-semibold text-slate-600 hover:bg-slate-200/70 transition cursor-pointer"
+                >
+                  {lang === 'vi' ? 'Tiếp tục sửa' : 'Keep Editing'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowSaveConfirm(false);
+                    onClose();
+                  }}
+                  className="px-3.5 py-2 rounded-lg text-xs font-bold border border-rose-200 bg-rose-50 hover:bg-rose-100 text-rose-700 transition cursor-pointer"
+                >
+                  {lang === 'vi' ? 'Không lưu & Đóng' : 'Discard & Close'}
+                </button>
+                <button
+                  type="button"
+                  disabled={!plainContent.trim()}
+                  onClick={() => {
+                    setShowSaveConfirm(false);
+                    commitSave();
+                  }}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-bold bg-blue-700 hover:bg-blue-800 disabled:opacity-40 text-white shadow-xs transition cursor-pointer"
+                >
+                  <Save className="w-3.5 h-3.5" />
+                  {lang === 'vi' ? 'Lưu & Đóng' : 'Save & Close'}
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
       </form>
     </div>
   );
