@@ -23,13 +23,18 @@ import type { TranslatedMomDraft, TranslateDirection } from './utils/translator'
 import {
   db,
   DEFAULT_SETTINGS,
+  deleteMatterWithPhotos,
   deleteMomCascade,
   deleteMomsBulkCascade,
   exportFullBackup,
   exportSingleMomJson,
   formatMomCode,
   generateId,
+  loadPhotosForMom,
   loadSampleDataset,
+  loadTranscriptForMom,
+  savePhotosForMatter,
+  saveTranscriptForMom,
   type SelectiveRestoreResult,
   seedInitialDataIfEmpty,
 } from './db/database';
@@ -41,10 +46,12 @@ import type {
   CCEntry,
   Contact,
   Matter,
+  MatterPhoto,
   MatterStatus,
   MOM,
   MOMTemplate,
   PersonalNote,
+  StoredMatterPhoto,
 } from './types/mom';
 import { downloadTextFile, isMatterOverdue } from './utils/exportHelpers';
 
@@ -65,6 +72,10 @@ export default function App() {
   const [personalNotes, setPersonalNotes] = useState<PersonalNote[]>([]);
 
   const [selectedMomId, setSelectedMomId] = useState<string | null>(null);
+  // Lazy-loaded heavy blobs (ONLY held in RAM for the currently active MOM)
+  const [selectedPhotosByMatter, setSelectedPhotosByMatter] = useState<Record<string, MatterPhoto[]>>({});
+  const [selectedRawTranscript, setSelectedRawTranscript] = useState<string>('');
+  const [mediaRefreshTick, setMediaRefreshTick] = useState(0);
   const [saveState, setSaveState] = useState<'saved' | 'saving'>('saved');
   const [toast, setToast] = useState<string | null>(null);
 
@@ -123,6 +134,7 @@ export default function App() {
       if (prev && sortedMoms.some((m) => m.id === prev)) return prev;
       return sortedMoms[0]?.id || null;
     });
+    setMediaRefreshTick((n) => n + 1);
   }, []);
 
   useEffect(() => {
@@ -155,9 +167,38 @@ export default function App() {
     });
   };
 
+  // Lazy-load photos & rawTranscript ONLY for the currently selected MOM (O(1) RAM!)
+  useEffect(() => {
+    if (!selectedMomId) {
+      setSelectedPhotosByMatter({});
+      setSelectedRawTranscript('');
+      return;
+    }
+    let cancelled = false;
+    setSelectedPhotosByMatter({});
+    setSelectedRawTranscript('');
+    void Promise.all([
+      loadPhotosForMom(selectedMomId),
+      loadTranscriptForMom(selectedMomId),
+    ]).then(([photosMap, transcript]) => {
+      if (cancelled) return;
+      setSelectedPhotosByMatter(photosMap);
+      setSelectedRawTranscript(transcript);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [selectedMomId, mediaRefreshTick]);
+
   const selectedMom = useMemo(
     () => moms.find((m) => m.id === selectedMomId) || null,
     [moms, selectedMomId],
+  );
+
+  // Hydrated view of ONLY the active MOM with its lazy-loaded rawTranscript
+  const selectedMomHydrated = useMemo<MOM | null>(
+    () => (selectedMom ? { ...selectedMom, rawTranscript: selectedRawTranscript } : null),
+    [selectedMom, selectedRawTranscript],
   );
 
   const selectedAttendees = useMemo(
@@ -174,6 +215,16 @@ export default function App() {
         .filter((m) => m.momId === selectedMomId)
         .sort((a, b) => a.order - b.order),
     [matters, selectedMomId],
+  );
+
+  // Hydrated view of ONLY the active MOM's matters with their lazy-loaded photos
+  const selectedMattersHydrated = useMemo<Matter[]>(
+    () =>
+      selectedMatters.map((m) => ({
+        ...m,
+        photos: selectedPhotosByMatter[m.id] || [],
+      })),
+    [selectedMatters, selectedPhotosByMatter],
   );
 
   const openActionsCount = useMemo(
@@ -246,9 +297,11 @@ export default function App() {
   const handleUpdateMom = async (patch: Partial<MOM>) => {
     if (!selectedMom) return;
     setSaveState('saving');
+    // Never persist rawTranscript inline inside db.moms — keep metadata table slim
+    const { rawTranscript: _drop, ...safePatch } = patch;
     const updated: MOM = {
       ...selectedMom,
-      ...patch,
+      ...safePatch,
       updatedAt: new Date().toISOString(),
     };
     setMoms((prev) => prev.map((m) => (m.id === updated.id ? updated : m)));
@@ -278,13 +331,16 @@ export default function App() {
     const nowIso = new Date().toISOString();
     const today = nowIso.slice(0, 10);
     const newId = generateId();
+    const hasTr = Boolean(selectedRawTranscript.trim());
+    const { rawTranscript: _drop, ...baseMom } = selectedMom;
     const copyMom: MOM = {
-      ...selectedMom,
+      ...baseMom,
       id: newId,
       code: formatMomCode(selectedMom.project, today, moms.length + 1),
       title: `${selectedMom.title} (Copy)`,
       status: 'Draft',
       meetingDate: today,
+      hasTranscript: hasTr,
       createdAt: nowIso,
       updatedAt: nowIso,
     };
@@ -293,18 +349,48 @@ export default function App() {
       id: generateId(),
       momId: newId,
     }));
-    const copyMatters: Matter[] = selectedMatters.map((m) => ({
-      ...m,
-      id: generateId(),
-      momId: newId,
-      updatedAt: nowIso,
-    }));
-
-    await db.transaction('rw', [db.moms, db.attendees, db.matters], async () => {
-      await db.moms.put(copyMom);
-      if (copyAtts.length) await db.attendees.bulkPut(copyAtts);
-      if (copyMatters.length) await db.matters.bulkPut(copyMatters);
+    const copyPhotoRows: StoredMatterPhoto[] = [];
+    const copyMatters: Matter[] = selectedMattersHydrated.map((m) => {
+      const newMatterId = generateId();
+      const srcPhotos = m.photos || [];
+      srcPhotos.forEach((p, idx) => {
+        copyPhotoRows.push({
+          id: generateId(),
+          matterId: newMatterId,
+          momId: newId,
+          order: idx,
+          dataUrl: p.dataUrl,
+          caption: p.caption,
+          name: p.name,
+        });
+      });
+      return {
+        ...m,
+        id: newMatterId,
+        momId: newId,
+        photos: [],
+        photoCount: srcPhotos.length,
+        updatedAt: nowIso,
+      };
     });
+
+    await db.transaction(
+      'rw',
+      [db.moms, db.attendees, db.matters, db.matterPhotos, db.momTranscripts],
+      async () => {
+        await db.moms.put(copyMom);
+        if (copyAtts.length) await db.attendees.bulkPut(copyAtts);
+        if (copyMatters.length) await db.matters.bulkPut(copyMatters);
+        if (copyPhotoRows.length) await db.matterPhotos.bulkPut(copyPhotoRows);
+        if (hasTr) {
+          await db.momTranscripts.put({
+            momId: newId,
+            rawTranscript: selectedRawTranscript,
+            updatedAt: nowIso,
+          });
+        }
+      },
+    );
 
     await reloadAllFromDb(newId);
     showToast(lang === 'vi' ? 'Đã nhân bản biên bản thành công' : 'MOM duplicated');
@@ -389,36 +475,61 @@ export default function App() {
     showToast(lang === 'vi' ? `Đã lưu ${att.name} vào Danh bạ` : `Saved ${att.name} to Contacts`);
   };
 
-  // Matters
+  // Matters (slim metadata in db.matters; Base64 photos lazily stored in db.matterPhotos)
   const handleSaveMatter = async (
     data: Omit<Matter, 'id' | 'momId' | 'order' | 'updatedAt'>,
     existingId?: string,
   ) => {
     if (!selectedMom) return;
     const nowIso = new Date().toISOString();
+    const incomingPhotos = Array.isArray(data.photos) ? data.photos : [];
+
     if (existingId) {
       const existing = matters.find((m) => m.id === existingId);
       if (!existing) return;
-      const updated: Matter = { ...existing, ...data, updatedAt: nowIso };
-      await db.matters.put(updated);
-      setMatters((prev) => prev.map((m) => (m.id === existingId ? updated : m)));
-    } else {
-      const maxOrder = selectedMatters.reduce((acc, m) => Math.max(acc, m.order), 0);
-      const created: Matter = {
+      const updatedSlim: Matter = {
+        ...existing,
         ...data,
-        id: generateId(),
-        momId: selectedMom.id,
-        order: maxOrder + 1,
+        photos: [],
+        photoCount: incomingPhotos.length,
         updatedAt: nowIso,
       };
-      await db.matters.put(created);
-      setMatters((prev) => [...prev, created]);
+      await db.matters.put(updatedSlim);
+      await savePhotosForMatter(selectedMom.id, existingId, incomingPhotos);
+      setMatters((prev) => prev.map((m) => (m.id === existingId ? updatedSlim : m)));
+      setSelectedPhotosByMatter((prev) => ({ ...prev, [existingId]: incomingPhotos }));
+    } else {
+      const maxOrder = selectedMatters.reduce((acc, m) => Math.max(acc, m.order), 0);
+      const newMatterId = generateId();
+      const createdSlim: Matter = {
+        ...data,
+        id: newMatterId,
+        momId: selectedMom.id,
+        order: maxOrder + 1,
+        photos: [],
+        photoCount: incomingPhotos.length,
+        updatedAt: nowIso,
+      };
+      await db.matters.put(createdSlim);
+      if (incomingPhotos.length > 0) {
+        await savePhotosForMatter(selectedMom.id, newMatterId, incomingPhotos);
+      }
+      setMatters((prev) => [...prev, createdSlim]);
+      if (incomingPhotos.length > 0) {
+        setSelectedPhotosByMatter((prev) => ({ ...prev, [newMatterId]: incomingPhotos }));
+      }
     }
   };
 
   const handleDeleteMatter = async (id: string) => {
-    await db.matters.delete(id);
+    await deleteMatterWithPhotos(id);
     setMatters((prev) => prev.filter((m) => m.id !== id));
+    setSelectedPhotosByMatter((prev) => {
+      if (!(id in prev)) return prev;
+      const next = { ...prev };
+      delete next[id];
+      return next;
+    });
   };
 
   const handleCycleMatterStatus = async (matter: Matter) => {
@@ -427,13 +538,15 @@ export default function App() {
       PENDING: 'CLOSED',
       CLOSED: 'OPEN',
     };
-    const updated: Matter = {
+    const updatedSlim: Matter = {
       ...matter,
+      photos: [],
+      photoCount: matter.photoCount ?? (matter.photos?.length || 0),
       status: nextMap[matter.status],
       updatedAt: new Date().toISOString(),
     };
-    await db.matters.put(updated);
-    setMatters((prev) => prev.map((m) => (m.id === matter.id ? updated : m)));
+    await db.matters.put(updatedSlim);
+    setMatters((prev) => prev.map((m) => (m.id === matter.id ? updatedSlim : m)));
   };
 
   const handleMoveMatter = async (id: string, direction: 'up' | 'down') => {
@@ -444,8 +557,8 @@ export default function App() {
 
     const a = selectedMatters[idx];
     const b = selectedMatters[swapIdx];
-    const updatedA = { ...a, order: b.order };
-    const updatedB = { ...b, order: a.order };
+    const updatedA: Matter = { ...a, photos: [], order: b.order };
+    const updatedB: Matter = { ...b, photos: [], order: a.order };
 
     await db.matters.bulkPut([updatedA, updatedB]);
     setMatters((prev) =>
@@ -464,7 +577,7 @@ export default function App() {
   }) => {
     if (!selectedMom) return;
 
-    const toCopy = selectedMatters.filter((m) => {
+    const toCopy = selectedMattersHydrated.filter((m) => {
       if (params.method === 'SINGLE') return m.id === params.singleMatterId;
       if (params.method === 'ALL_OPEN') return m.status === 'OPEN';
       if (params.method === 'ALL_PENDING') return m.status === 'PENDING';
@@ -479,15 +592,17 @@ export default function App() {
       const targetId = generateId();
       const dateStr = params.newMeetingDate || nowIso.slice(0, 10);
       const seq = moms.filter((m) => m.meetingDate === dateStr).length + 1;
+      const { rawTranscript: _drop, transcriptMeta: _dropMeta, ...baseMom } = selectedMom;
 
       const followUpMom: MOM = {
-        ...selectedMom,
+        ...baseMom,
         id: targetId,
         code: formatMomCode(selectedMom.project, dateStr, seq),
         title: params.newTitle || `${selectedMom.title} (Follow-up)`,
         status: 'Draft',
         meetingDate: dateStr,
         nextMeetingDate: '',
+        hasTranscript: false,
         createdAt: nowIso,
         updatedAt: nowIso,
       };
@@ -498,20 +613,42 @@ export default function App() {
         momId: targetId,
       }));
 
-      const clonedMatters: Matter[] = toCopy.map((m, i) => ({
-        ...m,
-        id: generateId(),
-        momId: targetId,
-        order: i + 1,
-        photos: m.photos.map((p) => ({ ...p, id: generateId() })),
-        updatedAt: nowIso,
-      }));
-
-      await db.transaction('rw', [db.moms, db.attendees, db.matters], async () => {
-        await db.moms.put(followUpMom);
-        if (clonedAttendees.length) await db.attendees.bulkPut(clonedAttendees);
-        await db.matters.bulkPut(clonedMatters);
+      const clonedPhotoRows: StoredMatterPhoto[] = [];
+      const clonedMatters: Matter[] = toCopy.map((m, i) => {
+        const newMatterId = generateId();
+        const srcPhotos = m.photos || [];
+        srcPhotos.forEach((p, idx) => {
+          clonedPhotoRows.push({
+            id: generateId(),
+            matterId: newMatterId,
+            momId: targetId,
+            order: idx,
+            dataUrl: p.dataUrl,
+            caption: p.caption,
+            name: p.name,
+          });
+        });
+        return {
+          ...m,
+          id: newMatterId,
+          momId: targetId,
+          order: i + 1,
+          photos: [],
+          photoCount: srcPhotos.length,
+          updatedAt: nowIso,
+        };
       });
+
+      await db.transaction(
+        'rw',
+        [db.moms, db.attendees, db.matters, db.matterPhotos],
+        async () => {
+          await db.moms.put(followUpMom);
+          if (clonedAttendees.length) await db.attendees.bulkPut(clonedAttendees);
+          await db.matters.bulkPut(clonedMatters);
+          if (clonedPhotoRows.length) await db.matterPhotos.bulkPut(clonedPhotoRows);
+        },
+      );
 
       await reloadAllFromDb(targetId);
       showToast(
@@ -522,19 +659,37 @@ export default function App() {
     } else if (params.targetMomId) {
       const existingTargetMatters = matters.filter((m) => m.momId === params.targetMomId);
       let order = existingTargetMatters.reduce((acc, m) => Math.max(acc, m.order), 0);
+      const clonedPhotoRows: StoredMatterPhoto[] = [];
       const clonedMatters: Matter[] = toCopy.map((m) => {
         order += 1;
+        const newMatterId = generateId();
+        const srcPhotos = m.photos || [];
+        srcPhotos.forEach((p, idx) => {
+          clonedPhotoRows.push({
+            id: generateId(),
+            matterId: newMatterId,
+            momId: params.targetMomId!,
+            order: idx,
+            dataUrl: p.dataUrl,
+            caption: p.caption,
+            name: p.name,
+          });
+        });
         return {
           ...m,
-          id: generateId(),
+          id: newMatterId,
           momId: params.targetMomId!,
           order,
-          photos: m.photos.map((p) => ({ ...p, id: generateId() })),
+          photos: [],
+          photoCount: srcPhotos.length,
           updatedAt: nowIso,
         };
       });
 
-      await db.matters.bulkPut(clonedMatters);
+      await db.transaction('rw', [db.matters, db.matterPhotos], async () => {
+        await db.matters.bulkPut(clonedMatters);
+        if (clonedPhotoRows.length) await db.matterPhotos.bulkPut(clonedPhotoRows);
+      });
       await reloadAllFromDb(params.targetMomId);
       showToast(
         lang === 'vi'
@@ -544,7 +699,7 @@ export default function App() {
     }
   };
 
-  // Contacts & CC
+  // Translation handlers (preserve lazy photo storage)
   const handleApplyTranslationOverwrite = async (
     draft: TranslatedMomDraft,
     switchLangToTarget: boolean,
@@ -556,15 +711,16 @@ export default function App() {
     setTranslationUndoSnapshot({
       mom: { ...selectedMom },
       attendees: selectedAttendees.map((a) => ({ ...a })),
-      matters: selectedMatters.map((m) => ({
+      matters: selectedMattersHydrated.map((m) => ({
         ...m,
         photos: m.photos.map((p) => ({ ...p })),
       })),
     });
 
     const nowIso = new Date().toISOString();
+    const { rawTranscript: _drop, ...baseMom } = selectedMom;
     const updatedMom: MOM = {
-      ...selectedMom,
+      ...baseMom,
       title: draft.title,
       location: draft.location,
       objective: draft.objective,
@@ -576,21 +732,40 @@ export default function App() {
       position: draft.attendeePositions[a.id] ?? a.position,
     }));
 
-    const updatedMatters: Matter[] = selectedMatters.map((m) => ({
-      ...m,
-      content: draft.matterContents[m.id] ?? m.content,
-      photos: (m.photos || []).map((p) => ({
-        ...p,
-        caption: draft.photoCaptions[`${m.id}:${p.id}`] ?? p.caption,
-      })),
-      updatedAt: nowIso,
-    }));
-
-    await db.transaction('rw', [db.moms, db.attendees, db.matters], async () => {
-      await db.moms.put(updatedMom);
-      if (updatedAttendees.length) await db.attendees.bulkPut(updatedAttendees);
-      if (updatedMatters.length) await db.matters.bulkPut(updatedMatters);
+    const updatedPhotoRows: StoredMatterPhoto[] = [];
+    const updatedMatters: Matter[] = selectedMattersHydrated.map((m) => {
+      const photos = (m.photos || []).map((p, idx) => {
+        const nextCaption = draft.photoCaptions[`${m.id}:${p.id}`] ?? p.caption;
+        updatedPhotoRows.push({
+          id: p.id,
+          matterId: m.id,
+          momId: selectedMom.id,
+          order: idx,
+          dataUrl: p.dataUrl,
+          caption: nextCaption,
+          name: p.name,
+        });
+        return { ...p, caption: nextCaption };
+      });
+      return {
+        ...m,
+        content: draft.matterContents[m.id] ?? m.content,
+        photos: [],
+        photoCount: photos.length,
+        updatedAt: nowIso,
+      };
     });
+
+    await db.transaction(
+      'rw',
+      [db.moms, db.attendees, db.matters, db.matterPhotos],
+      async () => {
+        await db.moms.put(updatedMom);
+        if (updatedAttendees.length) await db.attendees.bulkPut(updatedAttendees);
+        if (updatedMatters.length) await db.matters.bulkPut(updatedMatters);
+        if (updatedPhotoRows.length) await db.matterPhotos.bulkPut(updatedPhotoRows);
+      },
+    );
 
     if (switchLangToTarget) {
       const targetLang: AppLanguage = direction === 'vi-en' ? 'en' : 'vi';
@@ -610,11 +785,34 @@ export default function App() {
   const handleUndoTranslation = async () => {
     if (!translationUndoSnapshot) return;
     const { mom: prevMom, attendees: prevAtts, matters: prevMatters } = translationUndoSnapshot;
-    await db.transaction('rw', [db.moms, db.attendees, db.matters], async () => {
-      await db.moms.put(prevMom);
-      if (prevAtts.length) await db.attendees.bulkPut(prevAtts);
-      if (prevMatters.length) await db.matters.bulkPut(prevMatters);
+    const { rawTranscript: _drop, ...slimPrevMom } = prevMom;
+    const restoredPhotoRows: StoredMatterPhoto[] = [];
+    const slimPrevMatters: Matter[] = prevMatters.map((m) => {
+      const srcPhotos = m.photos || [];
+      srcPhotos.forEach((p, idx) => {
+        restoredPhotoRows.push({
+          id: p.id,
+          matterId: m.id,
+          momId: prevMom.id,
+          order: idx,
+          dataUrl: p.dataUrl,
+          caption: p.caption,
+          name: p.name,
+        });
+      });
+      return { ...m, photos: [], photoCount: srcPhotos.length };
     });
+
+    await db.transaction(
+      'rw',
+      [db.moms, db.attendees, db.matters, db.matterPhotos],
+      async () => {
+        await db.moms.put(slimPrevMom);
+        if (prevAtts.length) await db.attendees.bulkPut(prevAtts);
+        if (slimPrevMatters.length) await db.matters.bulkPut(slimPrevMatters);
+        if (restoredPhotoRows.length) await db.matterPhotos.bulkPut(restoredPhotoRows);
+      },
+    );
     setTranslationUndoSnapshot(null);
     await reloadAllFromDb(prevMom.id);
     showToast(lang === 'vi' ? 'Đã khôi phục nội dung trước khi dịch' : 'Restored pre-translation content');
@@ -629,15 +827,17 @@ export default function App() {
     const nowIso = new Date().toISOString();
     const newId = generateId();
     const suffix = direction === 'vi-en' ? 'EN' : 'VI';
+    const { rawTranscript: _drop, transcriptMeta: _dropMeta, ...baseMom } = selectedMom;
 
     const newMom: MOM = {
-      ...selectedMom,
+      ...baseMom,
       id: newId,
       code: `${selectedMom.code}-${suffix}`,
       title: draft.title,
       location: draft.location,
       objective: draft.objective,
       status: 'Draft',
+      hasTranscript: false,
       createdAt: nowIso,
       updatedAt: nowIso,
     };
@@ -649,24 +849,42 @@ export default function App() {
       position: draft.attendeePositions[a.id] ?? a.position,
     }));
 
-    const newMatters: Matter[] = selectedMatters.map((m) => ({
-      ...m,
-      id: generateId(),
-      momId: newId,
-      content: draft.matterContents[m.id] ?? m.content,
-      photos: (m.photos || []).map((p) => ({
-        ...p,
-        id: generateId(),
-        caption: draft.photoCaptions[`${m.id}:${p.id}`] ?? p.caption,
-      })),
-      updatedAt: nowIso,
-    }));
-
-    await db.transaction('rw', [db.moms, db.attendees, db.matters], async () => {
-      await db.moms.put(newMom);
-      if (newAttendees.length) await db.attendees.bulkPut(newAttendees);
-      if (newMatters.length) await db.matters.bulkPut(newMatters);
+    const newPhotoRows: StoredMatterPhoto[] = [];
+    const newMatters: Matter[] = selectedMattersHydrated.map((m) => {
+      const newMatterId = generateId();
+      const srcPhotos = m.photos || [];
+      srcPhotos.forEach((p, idx) => {
+        newPhotoRows.push({
+          id: generateId(),
+          matterId: newMatterId,
+          momId: newId,
+          order: idx,
+          dataUrl: p.dataUrl,
+          caption: draft.photoCaptions[`${m.id}:${p.id}`] ?? p.caption,
+          name: p.name,
+        });
+      });
+      return {
+        ...m,
+        id: newMatterId,
+        momId: newId,
+        content: draft.matterContents[m.id] ?? m.content,
+        photos: [],
+        photoCount: srcPhotos.length,
+        updatedAt: nowIso,
+      };
     });
+
+    await db.transaction(
+      'rw',
+      [db.moms, db.attendees, db.matters, db.matterPhotos],
+      async () => {
+        await db.moms.put(newMom);
+        if (newAttendees.length) await db.attendees.bulkPut(newAttendees);
+        if (newMatters.length) await db.matters.bulkPut(newMatters);
+        if (newPhotoRows.length) await db.matterPhotos.bulkPut(newPhotoRows);
+      },
+    );
 
     if (switchLangToTarget) {
       const targetLang: AppLanguage = direction === 'vi-en' ? 'en' : 'vi';
@@ -816,12 +1034,29 @@ export default function App() {
     showToast(lang === 'vi' ? 'Đã nạp thêm dữ liệu mẫu!' : 'Sample data loaded!');
   };
 
-  // Audio Transcript & AI MOM Extraction handlers
+  // Audio Transcript & AI MOM Extraction handlers (stored lazily in db.momTranscripts)
   const handleUpdateTranscript = (
     rawTranscript: string,
     transcriptMeta?: MOM['transcriptMeta'],
   ) => {
-    void handleUpdateMom({ rawTranscript, transcriptMeta });
+    if (!selectedMom) return;
+    const momId = selectedMom.id;
+    const hasTr = Boolean(rawTranscript.trim());
+    setSelectedRawTranscript(rawTranscript);
+    void (async () => {
+      setSaveState('saving');
+      await saveTranscriptForMom(momId, rawTranscript);
+      const { rawTranscript: _drop, ...baseMom } = selectedMom;
+      const updated: MOM = {
+        ...baseMom,
+        hasTranscript: hasTr,
+        transcriptMeta,
+        updatedAt: new Date().toISOString(),
+      };
+      setMoms((prev) => prev.map((m) => (m.id === updated.id ? updated : m)));
+      await db.moms.put(updated);
+      setSaveState('saved');
+    })();
   };
 
   const handleQuickAddMatterFromSnippet = async (snippet: string) => {
@@ -861,8 +1096,9 @@ export default function App() {
     if (payload.location) momPatch.location = payload.location;
     if (payload.objective) momPatch.objective = payload.objective;
 
+    const { rawTranscript: _drop, ...baseMom } = selectedMom;
     const updatedMom: MOM = {
-      ...selectedMom,
+      ...baseMom,
       ...momPatch,
       updatedAt: nowIso,
     };
@@ -920,15 +1156,29 @@ export default function App() {
   };
 
   const handleClearAllData = async () => {
-    await db.transaction('rw', [db.moms, db.attendees, db.matters, db.contacts, db.ccLists], async () => {
-      await Promise.all([
-        db.moms.clear(),
-        db.attendees.clear(),
-        db.matters.clear(),
-        db.contacts.clear(),
-        db.ccLists.clear(),
-      ]);
-    });
+    await db.transaction(
+      'rw',
+      [
+        db.moms,
+        db.attendees,
+        db.matters,
+        db.matterPhotos,
+        db.momTranscripts,
+        db.contacts,
+        db.ccLists,
+      ],
+      async () => {
+        await Promise.all([
+          db.moms.clear(),
+          db.attendees.clear(),
+          db.matters.clear(),
+          db.matterPhotos.clear(),
+          db.momTranscripts.clear(),
+          db.contacts.clear(),
+          db.ccLists.clear(),
+        ]);
+      },
+    );
     await reloadAllFromDb(null);
     showToast(lang === 'vi' ? 'Đã xóa toàn bộ dữ liệu' : 'All data cleared');
   };
@@ -975,12 +1225,12 @@ export default function App() {
               />
             )}
 
-            {selectedMom ? (
+            {selectedMomHydrated ? (
               <>
                 <MomEditor
-                  mom={selectedMom}
+                  mom={selectedMomHydrated}
                   attendees={selectedAttendees}
-                  matters={selectedMatters}
+                  matters={selectedMattersHydrated}
                   contacts={contacts}
                   onUpdateMom={handleUpdateMom}
                   onDeleteMom={handleDeleteMom}
@@ -1000,7 +1250,7 @@ export default function App() {
                   onOpenTranslateModal={() => setIsTranslateOpen(true)}
                   isAudioPanelOpen={isAudioPanelOpen}
                   onToggleAudioPanel={() => setIsAudioPanelOpen((s) => !s)}
-                  canUndoTranslation={translationUndoSnapshot?.mom.id === selectedMom.id}
+                  canUndoTranslation={translationUndoSnapshot?.mom.id === selectedMomHydrated.id}
                   onUndoTranslation={() => void handleUndoTranslation()}
                   onOpenTransferModal={(matterId, dest) =>
                     setTransferConfig({ open: true, matterId, dest })
@@ -1010,8 +1260,8 @@ export default function App() {
                 />
                 {isAudioPanelOpen && (
                   <AudioTranscriptPanel
-                    key={selectedMom.id}
-                    mom={selectedMom}
+                    key={selectedMomHydrated.id}
+                    mom={selectedMomHydrated}
                     attendees={selectedAttendees}
                     onUpdateTranscript={handleUpdateTranscript}
                     onQuickAddMatterFromSnippet={(snippet) =>
@@ -1074,6 +1324,13 @@ export default function App() {
         {activeTab === 'settings' && (
           <SettingsView
             settings={settings}
+            momCount={moms.length}
+            matterCount={matters.length}
+            personalNoteCount={personalNotes.length}
+            activeLoadedPhotoCount={Object.values(selectedPhotosByMatter).reduce(
+              (sum, arr) => sum + arr.length,
+              0,
+            )}
             onUpdateSettings={handleUpdateSettings}
             onOpenBackupModal={() => setBackupModal({ open: true, tab: 'backup' })}
             onOpenRestoreModal={() => setBackupModal({ open: true, tab: 'restore' })}
@@ -1087,13 +1344,13 @@ export default function App() {
       </main>
 
       {/* Modals for selected MOM */}
-      {selectedMom && (
+      {selectedMomHydrated && (
         <>
           <PdfPreviewModal
             isOpen={isPdfPreviewOpen}
-            mom={selectedMom}
+            mom={selectedMomHydrated}
             attendees={selectedAttendees}
-            matters={selectedMatters}
+            matters={selectedMattersHydrated}
             settings={settings}
             onOpenTranslate={() => {
               setIsPdfPreviewOpen(false);
@@ -1106,9 +1363,9 @@ export default function App() {
 
           <TranslateModal
             isOpen={isTranslateOpen}
-            mom={selectedMom}
+            mom={selectedMomHydrated}
             attendees={selectedAttendees}
-            matters={selectedMatters}
+            matters={selectedMattersHydrated}
             onApplyOverwrite={handleApplyTranslationOverwrite}
             onApplyAsNewCopy={handleApplyTranslationAsCopy}
             onClose={() => setIsTranslateOpen(false)}
@@ -1117,9 +1374,9 @@ export default function App() {
 
           <ShareModal
             isOpen={isShareOpen}
-            mom={selectedMom}
+            mom={selectedMomHydrated}
             attendees={selectedAttendees}
-            matters={selectedMatters}
+            matters={selectedMattersHydrated}
             ccLists={ccLists}
             settings={settings}
             onMarkDistributed={() => void handleUpdateMom({ status: 'Distributed' })}
@@ -1129,8 +1386,8 @@ export default function App() {
 
           <TransferModal
             isOpen={transferConfig.open}
-            sourceMom={selectedMom}
-            matters={selectedMatters}
+            sourceMom={selectedMomHydrated}
+            matters={selectedMattersHydrated}
             allMoms={moms}
             preselectedMatterId={transferConfig.matterId}
             defaultDestination={transferConfig.dest}

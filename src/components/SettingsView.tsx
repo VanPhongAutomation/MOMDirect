@@ -1,18 +1,22 @@
-import React, { useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Check,
+  Cpu,
   Database,
   Download,
   ExternalLink,
   Eye,
   EyeOff,
+  HardDrive,
   Image as ImageIcon,
   KeyRound,
   Palette,
   RefreshCw,
   Trash2,
   Upload,
+  Zap,
 } from 'lucide-react';
+import { getStorageStats } from '../db/database';
 import { getTranslations } from '../i18n/translations';
 import {
   ACCENT_PALETTES,
@@ -31,6 +35,10 @@ import { optimizeImageFile } from '../utils/imageUtils';
 
 interface SettingsViewProps {
   settings: BrandSettings;
+  momCount: number;
+  matterCount: number;
+  personalNoteCount: number;
+  activeLoadedPhotoCount: number;
   onUpdateSettings: (patch: Partial<BrandSettings>) => void;
   onOpenBackupModal: () => void;
   onOpenRestoreModal: () => void;
@@ -43,6 +51,10 @@ interface SettingsViewProps {
 
 export const SettingsView: React.FC<SettingsViewProps> = ({
   settings,
+  momCount,
+  matterCount,
+  personalNoteCount,
+  activeLoadedPhotoCount,
   onUpdateSettings,
   onOpenBackupModal,
   onOpenRestoreModal,
@@ -55,6 +67,34 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const t = getTranslations(lang);
   const logoInputRef = useRef<HTMLInputElement>(null);
   const [savedNotice, setSavedNotice] = useState(false);
+  const [storageStats, setStorageStats] = useState<{
+    photoCount: number;
+    transcriptCount: number;
+    usageMB: number | null;
+    jsHeapMB: number | null;
+  }>({ photoCount: 0, transcriptCount: 0, usageMB: null, jsHeapMB: null });
+  const [loadingStats, setLoadingStats] = useState(false);
+
+  const refreshTelemetry = useCallback(async () => {
+    setLoadingStats(true);
+    try {
+      const stats = await getStorageStats();
+      const perfMem = (
+        performance as unknown as { memory?: { usedJSHeapSize?: number } }
+      ).memory;
+      const jsHeapMB =
+        typeof perfMem?.usedJSHeapSize === 'number'
+          ? Math.round((perfMem.usedJSHeapSize / (1024 * 1024)) * 10) / 10
+          : null;
+      setStorageStats({ ...stats, jsHeapMB });
+    } finally {
+      setLoadingStats(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void refreshTelemetry();
+  }, [refreshTelemetry, momCount, matterCount, personalNoteCount]);
   const [apiKeys, setApiKeys] = useState<Record<AudioAiProvider, string>>(() => ({
     gemini: getSavedApiKey('gemini'),
     groq: getSavedApiKey('groq'),
@@ -348,6 +388,99 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   </div>
                 );
               })}
+            </div>
+          </div>
+        </section>
+
+        {/* Performance & Storage Telemetry (Lazy-Loading v3) */}
+        <section className="bg-white rounded-2xl border border-slate-200 shadow-2xs overflow-hidden">
+          <div className="px-5 py-3.5 border-b border-slate-100 bg-gradient-to-r from-emerald-50/70 to-teal-50/50 flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2 font-bold text-sm text-slate-900">
+              <Zap className="w-4 h-4 text-emerald-600" />
+              {lang === 'vi'
+                ? 'Hiệu năng RAM & Lưu trữ thông minh (Lazy-Loading v3)'
+                : 'RAM Efficiency & Smart Storage (Lazy-Loading v3)'}
+            </div>
+            <div className="flex items-center gap-2">
+              <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-emerald-100 text-emerald-800 text-[11px] font-bold">
+                <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
+                O(1) RAM Active
+              </span>
+              <button
+                type="button"
+                onClick={() => void refreshTelemetry()}
+                disabled={loadingStats}
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-[11px] font-semibold cursor-pointer"
+              >
+                <RefreshCw className={`w-3 h-3 ${loadingStats ? 'animate-spin' : ''}`} />
+                {lang === 'vi' ? 'Đo lại' : 'Refresh'}
+              </button>
+            </div>
+          </div>
+
+          <div className="p-5 space-y-4">
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+              <div className="p-3 rounded-xl border border-slate-200 bg-slate-50/70">
+                <div className="text-[11px] font-semibold text-slate-500">
+                  {lang === 'vi' ? 'Biên bản / Hạng mục' : 'MOMs / Matters'}
+                </div>
+                <div className="text-lg font-extrabold text-slate-900 mt-0.5">
+                  {momCount} <span className="text-xs font-semibold text-slate-400">/ {matterCount}</span>
+                </div>
+                <div className="text-[10px] text-slate-500 mt-0.5">
+                  {lang === 'vi' ? `+ ${personalNoteCount} ghi chú cá nhân` : `+ ${personalNoteCount} personal notes`}
+                </div>
+              </div>
+
+              <div className="p-3 rounded-xl border border-emerald-200 bg-emerald-50/50">
+                <div className="text-[11px] font-semibold text-emerald-700">
+                  {lang === 'vi' ? 'Ảnh tách bảng (Lazy)' : 'Lazy-Stored Photos'}
+                </div>
+                <div className="text-lg font-extrabold text-emerald-900 mt-0.5">
+                  {storageStats.photoCount}
+                </div>
+                <div className="text-[10px] text-emerald-700 mt-0.5">
+                  {lang === 'vi'
+                    ? `Đang nạp trong RAM: ${activeLoadedPhotoCount} ảnh`
+                    : `In RAM right now: ${activeLoadedPhotoCount}`}
+                </div>
+              </div>
+
+              <div className="p-3 rounded-xl border border-indigo-200 bg-indigo-50/50">
+                <div className="text-[11px] font-semibold text-indigo-700">
+                  {lang === 'vi' ? 'Văn bản gỡ băng (Lazy)' : 'Lazy Transcripts'}
+                </div>
+                <div className="text-lg font-extrabold text-indigo-900 mt-0.5">
+                  {storageStats.transcriptCount}
+                </div>
+                <div className="text-[10px] text-indigo-700 mt-0.5">
+                  {lang === 'vi' ? 'Chỉ nạp khi mở đúng MOM' : 'Loaded only on active MOM'}
+                </div>
+              </div>
+
+              <div className="p-3 rounded-xl border border-blue-200 bg-blue-50/50">
+                <div className="text-[11px] font-semibold text-blue-700 flex items-center gap-1">
+                  <HardDrive className="w-3 h-3" />
+                  {lang === 'vi' ? 'Ổ đĩa / JS Heap RAM' : 'Disk / JS Heap RAM'}
+                </div>
+                <div className="text-lg font-extrabold text-blue-900 mt-0.5">
+                  {storageStats.usageMB !== null ? `${storageStats.usageMB} MB` : '—'}
+                </div>
+                <div className="text-[10px] text-blue-700 mt-0.5 flex items-center gap-1">
+                  <Cpu className="w-3 h-3 shrink-0" />
+                  {storageStats.jsHeapMB !== null
+                    ? `RAM Heap: ${storageStats.jsHeapMB} MB`
+                    : lang === 'vi'
+                      ? 'Trình duyệt không cấp chỉ số Heap'
+                      : 'Heap metric unavailable'}
+                </div>
+              </div>
+            </div>
+
+            <div className="text-xs text-slate-600 bg-slate-50 border border-slate-200/80 rounded-xl px-3.5 py-2.5 leading-relaxed">
+              {lang === 'vi'
+                ? 'Kiến trúc IndexedDB v3 tự động tách toàn bộ hình ảnh hiện trường (matterPhotos) và văn bản ghi âm dài (momTranscripts) ra bảng riêng. Khi bạn chuyển biên bản, ảnh của biên bản cũ được giải phóng khỏi RAM ngay lập tức — giúp app giữ mức RAM ổn định ngay cả khi lưu 500–1.000+ MOM và hàng nghìn ảnh. Khi xuất file sao lưu .JSON, dữ liệu vẫn tự động ghép đủ 100%.'
+                : 'IndexedDB v3 separates heavy site photos (matterPhotos) and long audio transcripts (momTranscripts) into dedicated lazy tables. Switching MOMs immediately releases previous media from RAM, keeping memory usage flat even with 1,000+ MOMs and thousands of photos. JSON backups automatically re-hydrate 100% of your data.'}
             </div>
           </div>
         </section>

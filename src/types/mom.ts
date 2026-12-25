@@ -129,6 +129,7 @@ export interface MOM {
   preparedBy: string;
   approvedBy: string;
   rawTranscript?: string;
+  hasTranscript?: boolean;
   transcriptMeta?: {
     sourceFileName?: string;
     provider?: string;
@@ -162,6 +163,23 @@ export interface Matter {
   endDate: string; // YYYY-MM-DD
   content: string;
   photos: MatterPhoto[];
+  photoCount?: number;
+  updatedAt: string;
+}
+
+export interface StoredMatterPhoto {
+  id: string;
+  matterId: string;
+  momId: string;
+  order: number;
+  dataUrl: string;
+  caption?: string;
+  name?: string;
+}
+
+export interface StoredMomTranscript {
+  momId: string;
+  rawTranscript: string;
   updatedAt: string;
 }
 

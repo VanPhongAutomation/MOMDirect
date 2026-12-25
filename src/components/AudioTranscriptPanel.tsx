@@ -93,7 +93,7 @@ export const AudioTranscriptPanel: React.FC<AudioTranscriptPanelProps> = ({
 
   const [isWide, setIsWide] = useState(false);
   const [activeTab, setActiveTab] = useState<PanelTab>(
-    mom.rawTranscript?.trim() ? 'transcript' : 'audio',
+    mom.rawTranscript?.trim() || mom.hasTranscript ? 'transcript' : 'audio',
   );
 
   // Provider & API Key state

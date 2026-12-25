@@ -241,7 +241,7 @@ export const MomEditor: React.FC<MomEditorProps> = ({
           >
             <AudioLines className="w-3.5 h-3.5" />
             <span>{lang === 'vi' ? 'Ghi âm & AI' : 'Audio & AI'}</span>
-            {mom.rawTranscript?.trim() && (
+            {(mom.hasTranscript || mom.rawTranscript?.trim()) && (
               <span
                 className={`w-2 h-2 rounded-full ${
                   isAudioPanelOpen ? 'bg-emerald-300' : 'bg-emerald-500'

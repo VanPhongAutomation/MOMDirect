@@ -5,8 +5,11 @@ import type {
   CCEntry,
   Contact,
   Matter,
+  MatterPhoto,
   MOM,
   PersonalNote,
+  StoredMatterPhoto,
+  StoredMomTranscript,
 } from '../types/mom';
 
 class MOMDirectDatabase extends Dexie {
@@ -17,6 +20,8 @@ class MOMDirectDatabase extends Dexie {
   ccLists!: Table<CCEntry, string>;
   settings!: Table<BrandSettings, string>;
   personalNotes!: Table<PersonalNote, string>;
+  matterPhotos!: Table<StoredMatterPhoto, string>;
+  momTranscripts!: Table<StoredMomTranscript, string>;
 
   constructor() {
     super('MOMDirectDB');
@@ -37,6 +42,69 @@ class MOMDirectDatabase extends Dexie {
       settings: 'id',
       personalNotes: 'id, kind, category, startDate, endDate, updatedAt',
     });
+    this.version(3)
+      .stores({
+        moms: 'id, code, project, pm, forUse, status, meetingDate, updatedAt',
+        attendees: 'id, momId, company, name, order',
+        matters: 'id, momId, order, scope, severity, pic, status, endDate',
+        contacts: 'id, company, name, email, phone',
+        ccLists: 'id, listType, email',
+        settings: 'id',
+        personalNotes: 'id, kind, category, startDate, endDate, updatedAt',
+        matterPhotos: 'id, matterId, momId',
+        momTranscripts: 'momId',
+      })
+      .upgrade(async (tx) => {
+        // Lossless migration: move heavy inline matter.photos[] into matterPhotos table
+        const mattersTable = tx.table<Matter, string>('matters');
+        const photosTable = tx.table<StoredMatterPhoto, string>('matterPhotos');
+        const allMatters = await mattersTable.toArray();
+        const extractedPhotos: StoredMatterPhoto[] = [];
+        const slimMatters: Matter[] = [];
+
+        for (const m of allMatters) {
+          const inlinePhotos = Array.isArray(m.photos) ? m.photos : [];
+          if (inlinePhotos.length > 0) {
+            inlinePhotos.forEach((p, idx) => {
+              extractedPhotos.push({
+                id: p.id || generateId(),
+                matterId: m.id,
+                momId: m.momId,
+                order: idx,
+                dataUrl: p.dataUrl,
+                caption: p.caption,
+                name: p.name,
+              });
+            });
+            slimMatters.push({ ...m, photos: [], photoCount: inlinePhotos.length });
+          } else if (m.photoCount === undefined) {
+            slimMatters.push({ ...m, photos: [], photoCount: 0 });
+          }
+        }
+        if (extractedPhotos.length > 0) await photosTable.bulkPut(extractedPhotos);
+        if (slimMatters.length > 0) await mattersTable.bulkPut(slimMatters);
+
+        // Lossless migration: move heavy inline mom.rawTranscript into momTranscripts table
+        const momsTable = tx.table<MOM, string>('moms');
+        const transcriptsTable = tx.table<StoredMomTranscript, string>('momTranscripts');
+        const allMoms = await momsTable.toArray();
+        const extractedTranscripts: StoredMomTranscript[] = [];
+        const slimMoms: MOM[] = [];
+
+        for (const mom of allMoms) {
+          if (mom.rawTranscript && mom.rawTranscript.trim()) {
+            extractedTranscripts.push({
+              momId: mom.id,
+              rawTranscript: mom.rawTranscript,
+              updatedAt: mom.updatedAt || new Date().toISOString(),
+            });
+            const { rawTranscript: _drop, ...rest } = mom;
+            slimMoms.push({ ...rest, hasTranscript: true });
+          }
+        }
+        if (extractedTranscripts.length > 0) await transcriptsTable.bulkPut(extractedTranscripts);
+        if (slimMoms.length > 0) await momsTable.bulkPut(slimMoms);
+      });
   }
 }
 
@@ -413,21 +481,207 @@ export async function loadSampleDataset(): Promise<void> {
   });
 }
 
-export async function deleteMomCascade(momId: string): Promise<void> {
-  await db.transaction('rw', [db.moms, db.attendees, db.matters], async () => {
-    await db.attendees.where('momId').equals(momId).delete();
-    await db.matters.where('momId').equals(momId).delete();
-    await db.moms.delete(momId);
+// ============================================================
+// LAZY-LOADING STORAGE HELPERS (O(1) RAM FOR PHOTOS & TRANSCRIPTS)
+// ============================================================
+
+export async function loadPhotosForMom(momId: string): Promise<Record<string, MatterPhoto[]>> {
+  const stored = await db.matterPhotos.where('momId').equals(momId).toArray();
+  stored.sort((a, b) => a.order - b.order);
+  const byMatter: Record<string, MatterPhoto[]> = {};
+  for (const p of stored) {
+    if (!byMatter[p.matterId]) byMatter[p.matterId] = [];
+    byMatter[p.matterId].push({
+      id: p.id,
+      dataUrl: p.dataUrl,
+      caption: p.caption,
+      name: p.name,
+    });
+  }
+  return byMatter;
+}
+
+export async function savePhotosForMatter(
+  momId: string,
+  matterId: string,
+  photos: MatterPhoto[],
+): Promise<void> {
+  const rows: StoredMatterPhoto[] = photos.map((p, idx) => ({
+    id: p.id || generateId(),
+    matterId,
+    momId,
+    order: idx,
+    dataUrl: p.dataUrl,
+    caption: p.caption,
+    name: p.name,
+  }));
+  await db.transaction('rw', [db.matterPhotos], async () => {
+    await db.matterPhotos.where('matterId').equals(matterId).delete();
+    if (rows.length > 0) await db.matterPhotos.bulkPut(rows);
   });
+}
+
+export async function deleteMatterWithPhotos(matterId: string): Promise<void> {
+  await db.transaction('rw', [db.matters, db.matterPhotos], async () => {
+    await db.matterPhotos.where('matterId').equals(matterId).delete();
+    await db.matters.delete(matterId);
+  });
+}
+
+export async function loadTranscriptForMom(momId: string): Promise<string> {
+  const rec = await db.momTranscripts.get(momId);
+  return rec?.rawTranscript || '';
+}
+
+export async function saveTranscriptForMom(momId: string, rawTranscript: string): Promise<void> {
+  const trimmed = rawTranscript.trim();
+  if (!trimmed) {
+    await db.momTranscripts.delete(momId);
+  } else {
+    await db.momTranscripts.put({
+      momId,
+      rawTranscript,
+      updatedAt: new Date().toISOString(),
+    });
+  }
+}
+
+export async function getStorageStats(): Promise<{
+  photoCount: number;
+  transcriptCount: number;
+  usageMB: number | null;
+}> {
+  const [photoCount, transcriptCount] = await Promise.all([
+    db.matterPhotos.count(),
+    db.momTranscripts.count(),
+  ]);
+  let usageMB: number | null = null;
+  try {
+    if (navigator.storage && typeof navigator.storage.estimate === 'function') {
+      const est = await navigator.storage.estimate();
+      if (typeof est.usage === 'number') {
+        usageMB = Math.round((est.usage / (1024 * 1024)) * 100) / 100;
+      }
+    }
+  } catch {
+    // ignore storage API errors
+  }
+  return { photoCount, transcriptCount, usageMB };
+}
+
+/**
+ * Hydrates slim MOMs & Matters with their photos & transcripts on-the-fly ONLY during JSON export.
+ */
+async function hydrateMomsAndMattersForExport(
+  moms: MOM[],
+  matters: Matter[],
+): Promise<{ moms: MOM[]; matters: Matter[] }> {
+  const momIds = moms.map((m) => m.id);
+  if (momIds.length === 0) return { moms, matters };
+
+  const [storedPhotos, storedTranscripts] = await Promise.all([
+    db.matterPhotos.where('momId').anyOf(momIds).toArray(),
+    db.momTranscripts.where('momId').anyOf(momIds).toArray(),
+  ]);
+
+  storedPhotos.sort((a, b) => a.order - b.order);
+  const photoMap = new Map<string, MatterPhoto[]>();
+  for (const sp of storedPhotos) {
+    const arr = photoMap.get(sp.matterId) || [];
+    arr.push({ id: sp.id, dataUrl: sp.dataUrl, caption: sp.caption, name: sp.name });
+    photoMap.set(sp.matterId, arr);
+  }
+
+  const transcriptMap = new Map<string, string>();
+  for (const st of storedTranscripts) {
+    transcriptMap.set(st.momId, st.rawTranscript);
+  }
+
+  const hydratedMoms: MOM[] = moms.map((m) => {
+    const tr = transcriptMap.get(m.id) ?? m.rawTranscript;
+    return tr ? { ...m, rawTranscript: tr, hasTranscript: true } : m;
+  });
+
+  const hydratedMatters: Matter[] = matters.map((mt) => {
+    const photos = photoMap.get(mt.id) || (Array.isArray(mt.photos) ? mt.photos : []);
+    return { ...mt, photos, photoCount: photos.length };
+  });
+
+  return { moms: hydratedMoms, matters: hydratedMatters };
+}
+
+/**
+ * Splits incoming hydrated MOMs/Matters into slim metadata records + lazy photo/transcript rows.
+ */
+function dehydrateForLazyStorage(moms: MOM[], matters: Matter[]): {
+  slimMoms: MOM[];
+  slimMatters: Matter[];
+  photoRows: StoredMatterPhoto[];
+  transcriptRows: StoredMomTranscript[];
+} {
+  const transcriptRows: StoredMomTranscript[] = [];
+  const slimMoms: MOM[] = moms.map((m) => {
+    const hasTr = Boolean(m.rawTranscript && m.rawTranscript.trim());
+    if (hasTr) {
+      transcriptRows.push({
+        momId: m.id,
+        rawTranscript: m.rawTranscript!,
+        updatedAt: m.updatedAt || new Date().toISOString(),
+      });
+    }
+    const { rawTranscript: _drop, ...rest } = m;
+    return { ...rest, hasTranscript: hasTr || Boolean(m.hasTranscript) };
+  });
+
+  const photoRows: StoredMatterPhoto[] = [];
+  const slimMatters: Matter[] = matters.map((mt) => {
+    const incomingPhotos = Array.isArray(mt.photos) ? mt.photos : [];
+    incomingPhotos.forEach((p, idx) => {
+      if (p?.dataUrl) {
+        photoRows.push({
+          id: p.id || generateId(),
+          matterId: mt.id,
+          momId: mt.momId,
+          order: idx,
+          dataUrl: p.dataUrl,
+          caption: p.caption,
+          name: p.name,
+        });
+      }
+    });
+    return { ...mt, photos: [], photoCount: incomingPhotos.length };
+  });
+
+  return { slimMoms, slimMatters, photoRows, transcriptRows };
+}
+
+export async function deleteMomCascade(momId: string): Promise<void> {
+  await db.transaction(
+    'rw',
+    [db.moms, db.attendees, db.matters, db.matterPhotos, db.momTranscripts],
+    async () => {
+      await db.matterPhotos.where('momId').equals(momId).delete();
+      await db.momTranscripts.delete(momId);
+      await db.attendees.where('momId').equals(momId).delete();
+      await db.matters.where('momId').equals(momId).delete();
+      await db.moms.delete(momId);
+    },
+  );
 }
 
 export async function deleteMomsBulkCascade(momIds: string[]): Promise<number> {
   if (momIds.length === 0) return 0;
-  await db.transaction('rw', [db.moms, db.attendees, db.matters], async () => {
-    await db.attendees.where('momId').anyOf(momIds).delete();
-    await db.matters.where('momId').anyOf(momIds).delete();
-    await db.moms.bulkDelete(momIds);
-  });
+  await db.transaction(
+    'rw',
+    [db.moms, db.attendees, db.matters, db.matterPhotos, db.momTranscripts],
+    async () => {
+      await db.matterPhotos.where('momId').anyOf(momIds).delete();
+      await db.momTranscripts.bulkDelete(momIds);
+      await db.attendees.where('momId').anyOf(momIds).delete();
+      await db.matters.where('momId').anyOf(momIds).delete();
+      await db.moms.bulkDelete(momIds);
+    },
+  );
   return momIds.length;
 }
 
@@ -438,9 +692,10 @@ export async function exportMomsByIdsJson(momIds: string[]): Promise<string> {
     db.attendees.toArray(),
     db.matters.toArray(),
   ]);
-  const moms = allMoms.filter((m) => idSet.has(m.id));
+  const rawMoms = allMoms.filter((m) => idSet.has(m.id));
   const attendees = allAttendees.filter((a) => idSet.has(a.momId));
-  const matters = allMatters.filter((mt) => idSet.has(mt.momId));
+  const rawMatters = allMatters.filter((mt) => idSet.has(mt.momId));
+  const { moms, matters } = await hydrateMomsAndMattersForExport(rawMoms, rawMatters);
   const projects = Array.from(new Set(moms.map((m) => normalizeProjectKey(m.project))));
   return JSON.stringify(
     {
@@ -448,7 +703,7 @@ export async function exportMomsByIdsJson(momIds: string[]): Promise<string> {
       type: 'MOM_DIRECT_BACKUP',
       version: 2,
       exportedAt: new Date().toISOString(),
-      sections: { moms: true, projects, contacts: false, settings: false },
+      sections: { moms: true, projects, contacts: false, settings: false, personalNotes: false },
       data: { moms, attendees, matters },
     },
     null,
@@ -547,10 +802,13 @@ export async function exportSelectiveBackup(options: SelectiveBackupOptions): Pr
 
   if (options.includeMoms) {
     const projectSet = new Set(options.selectedProjects.map((p) => normalizeProjectKey(p)));
-    moms = allMoms.filter((m) => projectSet.has(normalizeProjectKey(m.project)));
-    const momIds = new Set(moms.map((m) => m.id));
+    const matchedMoms = allMoms.filter((m) => projectSet.has(normalizeProjectKey(m.project)));
+    const momIds = new Set(matchedMoms.map((m) => m.id));
     attendees = allAttendees.filter((a) => momIds.has(a.momId));
-    matters = allMatters.filter((mt) => momIds.has(mt.momId));
+    const matchedMatters = allMatters.filter((mt) => momIds.has(mt.momId));
+    const hydrated = await hydrateMomsAndMattersForExport(matchedMoms, matchedMatters);
+    moms = hydrated.moms;
+    matters = hydrated.matters;
   }
 
   const includePersonal = Boolean(options.includePersonalNotes);
@@ -688,7 +946,7 @@ export async function exportSelectiveBackup(options: SelectiveBackupOptions): Pr
  * so private personal notes are never accidentally shared with work data.
  */
 export async function exportFullBackup(): Promise<string> {
-  const [moms, attendees, matters, contacts, ccLists, settings] = await Promise.all([
+  const [rawMoms, attendees, rawMatters, contacts, ccLists, settings] = await Promise.all([
     db.moms.toArray(),
     db.attendees.toArray(),
     db.matters.toArray(),
@@ -696,6 +954,7 @@ export async function exportFullBackup(): Promise<string> {
     db.ccLists.toArray(),
     db.settings.toArray(),
   ]);
+  const { moms, matters } = await hydrateMomsAndMattersForExport(rawMoms, rawMatters);
   const projects = Array.from(new Set(moms.map((m) => normalizeProjectKey(m.project))));
   return JSON.stringify(
     {
@@ -820,7 +1079,17 @@ export async function restoreSelectiveBackup(
 
   await db.transaction(
     'rw',
-    [db.moms, db.attendees, db.matters, db.contacts, db.ccLists, db.settings, db.personalNotes],
+    [
+      db.moms,
+      db.attendees,
+      db.matters,
+      db.matterPhotos,
+      db.momTranscripts,
+      db.contacts,
+      db.ccLists,
+      db.settings,
+      db.personalNotes,
+    ],
     async () => {
       // 1. Restore selected MOM projects
       if (options.restoreMoms && preview.hasMoms) {
@@ -832,13 +1101,21 @@ export async function restoreSelectiveBackup(
         );
 
         if (options.momStrategy === 'replace_all') {
-          await Promise.all([db.moms.clear(), db.attendees.clear(), db.matters.clear()]);
+          await Promise.all([
+            db.moms.clear(),
+            db.attendees.clear(),
+            db.matters.clear(),
+            db.matterPhotos.clear(),
+            db.momTranscripts.clear(),
+          ]);
         } else if (options.momStrategy === 'replace_projects' && selectedProjSet.size > 0) {
           const existingMoms = await db.moms.toArray();
           const toDeleteIds = existingMoms
             .filter((m) => selectedProjSet.has(normalizeProjectKey(m.project)))
             .map((m) => m.id);
           if (toDeleteIds.length > 0) {
+            await db.matterPhotos.where('momId').anyOf(toDeleteIds).delete();
+            await db.momTranscripts.bulkDelete(toDeleteIds);
             await db.attendees.where('momId').anyOf(toDeleteIds).delete();
             await db.matters.where('momId').anyOf(toDeleteIds).delete();
             await db.moms.bulkDelete(toDeleteIds);
@@ -854,14 +1131,23 @@ export async function restoreSelectiveBackup(
         if (targetMoms.length > 0) {
           if (options.momStrategy === 'merge') {
             const incomingIds = targetMoms.map((m) => m.id);
+            await db.matterPhotos.where('momId').anyOf(incomingIds).delete();
+            await db.momTranscripts.bulkDelete(incomingIds);
             await db.attendees.where('momId').anyOf(incomingIds).delete();
             await db.matters.where('momId').anyOf(incomingIds).delete();
           }
-          await db.moms.bulkPut(targetMoms);
+
+          const { slimMoms, slimMatters, photoRows, transcriptRows } = dehydrateForLazyStorage(
+            targetMoms,
+            targetMatters,
+          );
+          await db.moms.bulkPut(slimMoms);
           if (targetAttendees.length) await db.attendees.bulkPut(targetAttendees);
-          if (targetMatters.length) await db.matters.bulkPut(targetMatters);
-          restoredMomCount = targetMoms.length;
-          firstMomId = targetMoms[0].id;
+          if (slimMatters.length) await db.matters.bulkPut(slimMatters);
+          if (photoRows.length) await db.matterPhotos.bulkPut(photoRows);
+          if (transcriptRows.length) await db.momTranscripts.bulkPut(transcriptRows);
+          restoredMomCount = slimMoms.length;
+          firstMomId = slimMoms[0].id;
         }
       }
 
@@ -911,19 +1197,20 @@ export async function restoreSelectiveBackup(
 }
 
 export async function exportSingleMomJson(momId: string): Promise<string> {
-  const mom = await db.moms.get(momId);
-  if (!mom) throw new Error('MOM not found');
-  const [attendees, matters] = await Promise.all([
+  const rawMom = await db.moms.get(momId);
+  if (!rawMom) throw new Error('MOM not found');
+  const [attendees, rawMatters] = await Promise.all([
     db.attendees.where('momId').equals(momId).toArray(),
     db.matters.where('momId').equals(momId).toArray(),
   ]);
+  const { moms, matters } = await hydrateMomsAndMattersForExport([rawMom], rawMatters);
   return JSON.stringify(
     {
       app: 'MOM Direct',
       type: 'MOM_DIRECT_SINGLE',
-      version: 1,
+      version: 2,
       exportedAt: new Date().toISOString(),
-      data: { mom, attendees, matters },
+      data: { mom: moms[0], attendees, matters },
     },
     null,
     2,
@@ -970,11 +1257,22 @@ export async function importJsonSmart(
       photos: Array.isArray(m.photos) ? m.photos : [],
     }));
 
-    await db.transaction('rw', [db.moms, db.attendees, db.matters], async () => {
-      await db.moms.put(momToSave);
-      if (attsToSave.length) await db.attendees.bulkPut(attsToSave);
-      if (mattersToSave.length) await db.matters.bulkPut(mattersToSave);
-    });
+    const { slimMoms, slimMatters, photoRows, transcriptRows } = dehydrateForLazyStorage(
+      [momToSave],
+      mattersToSave,
+    );
+
+    await db.transaction(
+      'rw',
+      [db.moms, db.attendees, db.matters, db.matterPhotos, db.momTranscripts],
+      async () => {
+        await db.moms.put(slimMoms[0]);
+        if (attsToSave.length) await db.attendees.bulkPut(attsToSave);
+        if (slimMatters.length) await db.matters.bulkPut(slimMatters);
+        if (photoRows.length) await db.matterPhotos.bulkPut(photoRows);
+        if (transcriptRows.length) await db.momTranscripts.bulkPut(transcriptRows);
+      },
+    );
 
     return { kind: 'single', momId: targetMomId, momCount: 1 };
   }
@@ -984,28 +1282,55 @@ export async function importJsonSmart(
     throw new Error('Invalid MOM Direct JSON file format');
   }
 
-  await db.transaction('rw', [db.moms, db.attendees, db.matters, db.contacts, db.ccLists, db.settings], async () => {
-    if (backupMode === 'replace') {
-      await Promise.all([
-        db.moms.clear(),
-        db.attendees.clear(),
-        db.matters.clear(),
-        db.contacts.clear(),
-        db.ccLists.clear(),
-        db.settings.clear(),
-      ]);
-    }
-    if (data.moms?.length) await db.moms.bulkPut(data.moms);
-    if (data.attendees?.length) await db.attendees.bulkPut(data.attendees);
-    if (data.matters?.length) await db.matters.bulkPut(data.matters);
-    if (data.contacts?.length) await db.contacts.bulkPut(data.contacts);
-    if (data.ccLists?.length) await db.ccLists.bulkPut(data.ccLists);
-    if (data.settings?.length) {
-      await db.settings.bulkPut(data.settings);
-    } else if (backupMode === 'replace') {
-      await db.settings.put(DEFAULT_SETTINGS);
-    }
-  });
+  const incomingMoms: MOM[] = data.moms || [];
+  const incomingMatters: Matter[] = (data.matters || []).map((m: Matter) => ({
+    ...m,
+    photos: Array.isArray(m.photos) ? m.photos : [],
+  }));
+  const { slimMoms, slimMatters, photoRows, transcriptRows } = dehydrateForLazyStorage(
+    incomingMoms,
+    incomingMatters,
+  );
+
+  await db.transaction(
+    'rw',
+    [
+      db.moms,
+      db.attendees,
+      db.matters,
+      db.matterPhotos,
+      db.momTranscripts,
+      db.contacts,
+      db.ccLists,
+      db.settings,
+    ],
+    async () => {
+      if (backupMode === 'replace') {
+        await Promise.all([
+          db.moms.clear(),
+          db.attendees.clear(),
+          db.matters.clear(),
+          db.matterPhotos.clear(),
+          db.momTranscripts.clear(),
+          db.contacts.clear(),
+          db.ccLists.clear(),
+          db.settings.clear(),
+        ]);
+      }
+      if (slimMoms.length) await db.moms.bulkPut(slimMoms);
+      if (data.attendees?.length) await db.attendees.bulkPut(data.attendees);
+      if (slimMatters.length) await db.matters.bulkPut(slimMatters);
+      if (photoRows.length) await db.matterPhotos.bulkPut(photoRows);
+      if (transcriptRows.length) await db.momTranscripts.bulkPut(transcriptRows);
+      if (data.contacts?.length) await db.contacts.bulkPut(data.contacts);
+      if (data.ccLists?.length) await db.ccLists.bulkPut(data.ccLists);
+      if (data.settings?.length) {
+        await db.settings.bulkPut(data.settings);
+      } else if (backupMode === 'replace') {
+        await db.settings.put(DEFAULT_SETTINGS);
+      }
+    },
+  );
 
   return {
     kind: 'backup',
